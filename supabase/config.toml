@@ -1,0 +1,14 @@
+[functions.verify-employee-invitation]
+verify_jwt = false
+
+[functions.register-employee]
+verify_jwt = false
+
+[functions.finalize-employee-registration]
+verify_jwt = true
+
+[functions.recover-employee-registration]
+verify_jwt = true
+
+[functions.issue-employee-invitation]
+verify_jwt = false

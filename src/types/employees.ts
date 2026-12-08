@@ -13,18 +13,21 @@ export type EmploymentStatus = 'active' | 'on_leave' | 'inactive';
  */
 export interface Employee {
   id: string;
-  userId: string;
-  employeeNumber: string;
-  firstName: string;
-  middleName: string;
-  lastName: string;
-  phone: string;
-  address: string;
-  positionId: string;
+  userId: string | null;
+  fullName: string;
+  jobTitle: string | null;
+  team: string | null;
+  employeeNumber?: string;
+  firstName?: string;
+  middleName?: string;
+  lastName?: string;
+  phone?: string | null;
+  address?: string | null;
+  positionId?: string | null;
   /** ISO date */
-  dateHired: string;
-  employmentStatus: EmploymentStatus;
-  avatar: string | null;
+  dateHired?: string | null;
+  employmentStatus?: EmploymentStatus | null;
+  avatar?: string | null;
 }
 
 /** Read-only join of an employee with its account and position for display. */
@@ -33,6 +36,13 @@ export interface EmployeeView {
   user?: SystemUser;
   position?: Position;
   fullName: string;
+}
+
+export interface EmployeePreview {
+  employeeId: string;
+  fullName: string;
+  jobTitle: string | null;
+  team: string | null;
 }
 
 export interface EmployeeFormValues {

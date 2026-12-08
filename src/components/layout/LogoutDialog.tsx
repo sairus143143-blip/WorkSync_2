@@ -15,11 +15,15 @@ export function LogoutDialog({ open, onClose }: LogoutDialogProps) {
   const navigate = useNavigate();
   const { toast } = useToast();
 
-  const confirm = () => {
-    onClose();
-    logout();
-    navigate('/login', { replace: true });
-    toast({ tone: 'info', title: 'You have been logged out' });
+  const confirm = async () => {
+    try {
+      await logout();
+      onClose();
+      navigate('/login', { replace: true });
+      toast({ tone: 'info', title: 'You have been logged out' });
+    } catch (error) {
+      toast({ tone: 'error', title: error instanceof Error ? error.message : 'Unable to log out.' });
+    }
   };
 
   return (

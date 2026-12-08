@@ -1,9 +1,9 @@
 import { format, parseISO } from 'date-fns';
-import { defaultSettings, parseSettings, SETTINGS_STORAGE_KEY } from '../data/settings';
+import { defaultSettings, getActiveSettings } from '../data/settings';
 import type { DateFormat } from '../types/settings';
 
 function currentFormatting() {
-  try { return parseSettings(localStorage.getItem(SETTINGS_STORAGE_KEY)); } catch { return defaultSettings; }
+  return getActiveSettings();
 }
 
 export function formatConfiguredDate(value: string, fallback: DateFormat = defaultSettings.dateFormat): string {

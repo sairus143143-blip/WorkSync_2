@@ -70,7 +70,7 @@ export function EmployeeDetailsModal({ view: openView, onClose, onEdit }: Employ
                 <Badge tone="primary" className="tabular-nums">
                   {view.employee.employeeNumber}
                 </Badge>
-                <EmploymentStatusBadge status={view.employee.employmentStatus} />
+                {view.employee.employmentStatus ? <EmploymentStatusBadge status={view.employee.employmentStatus} /> : <span className="text-sm text-muted">Status not provided</span>}
               </div>
             </div>
           </div>
@@ -86,7 +86,7 @@ export function EmployeeDetailsModal({ view: openView, onClose, onEdit }: Employ
             <Field label="Position">{view.position?.name ?? '—'}</Field>
             <Field label="Date hired">{formatDateHired(view.employee.dateHired)}</Field>
             <Field label="Employment status">
-              <EmploymentStatusBadge status={view.employee.employmentStatus} />
+              {view.employee.employmentStatus ? <EmploymentStatusBadge status={view.employee.employmentStatus} /> : 'Not provided'}
             </Field>
           </Section>
 

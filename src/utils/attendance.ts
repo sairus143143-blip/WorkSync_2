@@ -92,7 +92,7 @@ export function isWorkingDay(date: string): boolean {
 
 /** Employees expected to have attendance on a date. */
 export function isEligibleOn(employee: Employee, date: string): boolean {
-  return employee.employmentStatus !== 'inactive' && employee.dateHired <= date;
+  return Boolean(employee.employmentStatus && employee.employmentStatus !== 'inactive' && employee.dateHired && employee.dateHired <= date);
 }
 
 // ---------- Row building ----------
@@ -113,7 +113,7 @@ function toRow(employee: Employee, date: string, record: AttendanceRecord | unde
     date,
     employee,
     fullName: employeeFullName(employee),
-    position: findPosition(ctx.positions, employee.positionId),
+    position: employee.positionId ? findPosition(ctx.positions, employee.positionId) : undefined,
     record,
     derived: !record,
     status,
@@ -184,7 +184,7 @@ export function validateAttendance(v: AttendanceFormValues, ctx: ValidationConte
 
   if (!v.date) errors.date = 'Date is required.';else
   if (v.date > ctx.schedule.today && v.status !== 'on_leave') errors.date = 'Attendance can’t be recorded for a future date.';else
-  if (employee && v.date < employee.dateHired) errors.date = `This employee was hired on ${formatAttendanceDate(employee.dateHired)}.`;else
+  if (employee?.dateHired && v.date < employee.dateHired) errors.date = `This employee was hired on ${formatAttendanceDate(employee.dateHired)}.`;else
   if (employee && ctx.records.some((r) => r.employeeId === employee.id && r.date === v.date && r.id !== ctx.editingId))
   errors.date = 'This employee already has a record for this date. Edit that record instead.';
 

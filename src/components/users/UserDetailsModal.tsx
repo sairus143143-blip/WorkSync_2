@@ -14,7 +14,6 @@ import { RoleBadge } from './RoleBadge';
 interface UserDetailsModalProps {
   user: SystemUser | null;
   onClose: () => void;
-  onEdit: (user: SystemUser) => void;
 }
 
 function Section({ title, children }: {title: string;children: React.ReactNode;}) {
@@ -35,7 +34,7 @@ function Field({ label, children }: {label: string;children: React.ReactNode;}) 
 
 }
 
-export function UserDetailsModal({ user: openUser, onClose, onEdit }: UserDetailsModalProps) {
+export function UserDetailsModal({ user: openUser, onClose }: UserDetailsModalProps) {
   // Keep showing the last user while the dialog animates out.
   const lastUser = useRef<SystemUser | null>(openUser);
   if (openUser) lastUser.current = openUser;
@@ -56,7 +55,6 @@ export function UserDetailsModal({ user: openUser, onClose, onEdit }: UserDetail
           <Button variant="secondary" onClick={onClose}>
             Close
           </Button>
-          {user && !admin && <Button onClick={() => onEdit(user)}>Edit employee</Button>}
         </>
       }>
       
@@ -107,7 +105,7 @@ export function UserDetailsModal({ user: openUser, onClose, onEdit }: UserDetail
         record &&
         <Section title="Employee information">
                 <Field label="Employee number">{record.employeeNumber}</Field>
-                <Field label="Position">{findPosition(positions, record.positionId)?.name ?? '—'}</Field>
+                <Field label="Position">{record.positionId ? findPosition(positions, record.positionId)?.name ?? '—' : '—'}</Field>
               </Section>
 
         }

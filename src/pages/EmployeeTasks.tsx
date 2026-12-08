@@ -31,7 +31,7 @@ export function EmployeeTasks() {
   const [progressDrafts, setProgressDrafts] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<string | null>(null);
 
-  const saveProgress = (event: FormEvent<HTMLFormElement>, taskId: string, status: TaskStatus, currentProgress: number) => {
+  const saveProgress = async (event: FormEvent<HTMLFormElement>, taskId: string, status: TaskStatus, currentProgress: number) => {
     event.preventDefault();
     const draft = progressDrafts[taskId] ?? String(currentProgress);
     const progress = Number(draft);
@@ -39,12 +39,16 @@ export function EmployeeTasks() {
       setMessage('Progress must be between 0 and 100.');
       return;
     }
-    if (!updateAssignedTask(taskId, status, progress)) {
-      setMessage('This task could not be updated. Refresh and try again.');
-      return;
+    try {
+      if (!await updateAssignedTask(taskId, status, progress)) {
+        setMessage('This task could not be updated. Refresh and try again.');
+        return;
+      }
+      setMessage('Task progress saved.');
+      setProgressDrafts((current) => ({ ...current, [taskId]: String(progress) }));
+    } catch (failure) {
+      setMessage(failure instanceof Error ? failure.message : 'This task could not be updated. Refresh and try again.');
     }
-    setMessage('Task progress saved.');
-    setProgressDrafts((current) => ({ ...current, [taskId]: String(progress) }));
   };
 
   return (
@@ -80,9 +84,13 @@ export function EmployeeTasks() {
                   <div className="grid gap-4 sm:grid-cols-2 lg:w-[360px]">
                     <label className="flex flex-col gap-1.5 text-[13px] font-medium text-ink">
                       Status
-                      <select className={fieldClass} value={task.status} onChange={(event) => {
-                        const saved = updateAssignedTask(task.id, event.target.value as TaskStatus, task.progress);
-                        setMessage(saved ? 'Task status saved.' : 'This task could not be updated. Refresh and try again.');
+                      <select className={fieldClass} value={task.status} onChange={async (event) => {
+                        try {
+                          const saved = await updateAssignedTask(task.id, event.target.value as TaskStatus, task.progress);
+                          setMessage(saved ? 'Task status saved.' : 'This task could not be updated. Refresh and try again.');
+                        } catch (failure) {
+                          setMessage(failure instanceof Error ? failure.message : 'This task could not be updated. Refresh and try again.');
+                        }
                       }}>
                         {statuses.map((status) => <option key={status} value={status}>{taskStatusLabels[status]}</option>)}
                       </select>

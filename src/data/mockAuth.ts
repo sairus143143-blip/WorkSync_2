@@ -3,6 +3,6 @@
  * Not a real account and not a production password — replace with real authentication later.
  */
 export const demoCredentials = {
-  email: 'admin@worksync.test',
-  password: 'admin123'
+  email: 'admin@gmail.com',
+  password: 'admin12345'
 };

@@ -15,10 +15,11 @@ export function MyReports() {
   const { user } = useAuth();
   const { employees } = useEmployees();
   const { tasks } = useTasks();
-  const { reports, submitReport } = useProgressReports();
+  const { reports, submitReport, loading, error } = useProgressReports();
   const employee = employees.find((item) => item.userId === user?.id);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [savingKey, setSavingKey] = useState<string | null>(null);
 
   const obligations = useMemo(() => {
     if (!employee) return [];
@@ -31,20 +32,30 @@ export function MyReports() {
   const myReports = reports.filter((report) => report.employeeId === employee?.id)
     .sort((a, b) => b.periodStart.localeCompare(a.periodStart));
 
-  const submit = (taskId: string, periodStart: string, key: string) => {
-    const result = submitReport(taskId, periodStart, drafts[key] ?? '');
+  const submit = async (taskId: string, periodStart: string, key: string) => {
+    setSavingKey(key);
+    setFeedback(null);
+    try {
+    const result = await submitReport(taskId, periodStart, drafts[key] ?? '');
     if (!result) {
       setFeedback('Reports require at least 10 characters and can only be submitted for an elapsed period on your assigned task.');
       return;
     }
     setFeedback('Weekly report submitted.');
     setDrafts((current) => ({ ...current, [key]: '' }));
+    } catch (failure) {
+      setFeedback(failure instanceof Error ? failure.message : 'Unable to submit the report to Supabase.');
+    } finally {
+      setSavingKey(null);
+    }
   };
 
   return (
     <div className="space-y-6">
       <PageHeader title="My Weekly Reports" description="Submit progress for completed reporting periods and review feedback." />
+      {error && <Alert tone="danger" title="Unable to sync weekly reports">{error}</Alert>}
       {feedback && <Alert tone={feedback.startsWith('Weekly') ? 'success' : 'info'} title={feedback} />}
+      {loading && <p role="status" className="text-sm text-muted">Loading reports from Supabase…</p>}
       <section className="space-y-3" aria-labelledby="reports-due-heading">
         <div className="flex items-center justify-between gap-3">
           <h2 id="reports-due-heading" className="text-base font-semibold text-ink">Periods ready to report</h2>
@@ -79,7 +90,7 @@ export function MyReports() {
                         placeholder="Summarize completed work, blockers, and next steps (at least 10 characters)."
                         value={drafts[key] ?? ''}
                         onChange={(event) => setDrafts((current) => ({ ...current, [key]: event.target.value }))} />
-                      <Button onClick={() => submit(task.id, period.startDate, key)}>
+                      <Button loading={savingKey === key} disabled={Boolean(savingKey)} onClick={() => void submit(task.id, period.startDate, key)}>
                         {report ? 'Submit revision' : 'Submit report'}
                       </Button>
                     </div>

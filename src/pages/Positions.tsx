@@ -48,10 +48,15 @@ function comparePositions(a: PositionRow, b: PositionRow, key: PositionSortKey) 
 const searchText = (r: PositionRow) => `${r.position.name} ${r.position.code}`;
 
 export function Positions({ simulateLoadError = false }: PositionsProps) {
-  const { positions, createPosition, updatePosition, setPositionStatus } = useOrganization();
+  const { positions, createPosition, updatePosition, setPositionStatus, loading: positionsLoading, error: positionsError, refresh } = useOrganization();
   const { employees } = useEmployees();
   const { toast } = useToast();
   const { state: loadState, retry } = useSimulatedLoad(simulateLoadError);
+  const dataState = positionsError ? 'error' : positionsLoading ? 'loading' : loadState;
+  const retryLoad = () => {
+    if (positionsError) void refresh();
+    else retry();
+  };
 
   const [status, setStatus] = useState<RecordStatusFilter>('all');
   const [form, setForm] = useState<FormState>({ open: false });
@@ -88,22 +93,30 @@ export function Positions({ simulateLoadError = false }: PositionsProps) {
   };
   const closeForm = () => setForm((current) => ({ ...current, open: false }));
 
-  const submitForm = (input: PositionInput) => {
-    if (form.editing) {
-      updatePosition(form.editing.id, input);
-      toast({ title: 'Position updated successfully.' });
-    } else {
-      const created = createPosition(input);
-      toast({ title: 'Position created successfully.', description: `${created.name} is available on employee profiles.` });
+  const submitForm = async (input: PositionInput) => {
+    try {
+      if (form.editing) {
+        await updatePosition(form.editing.id, input);
+        toast({ title: 'Position updated successfully.' });
+      } else {
+        const created = await createPosition(input);
+        toast({ title: 'Position created successfully.', description: `${created.name} is available on employee profiles.` });
+      }
+      closeForm();
+    } catch (failure) {
+      toast({ tone: 'error', title: failure instanceof Error ? failure.message : 'Unable to save position.' });
     }
-    closeForm();
   };
 
-  const toggleStatus = (row: PositionRow) => {
+  const toggleStatus = async (row: PositionRow) => {
     const p = row.position;
     if (p.status === 'inactive') {
-      setPositionStatus(p.id, 'active');
-      toast({ title: 'Position activated successfully.', description: `${p.name} can be used for new assignments.` });
+      try {
+        await setPositionStatus(p.id, 'active');
+        toast({ title: 'Position activated successfully.', description: `${p.name} can be used for new assignments.` });
+      } catch (failure) {
+        toast({ tone: 'error', title: failure instanceof Error ? failure.message : 'Unable to activate position.' });
+      }
       return;
     }
     setDeactivating({
@@ -116,10 +129,14 @@ export function Positions({ simulateLoadError = false }: PositionsProps) {
     });
   };
 
-  const confirmDeactivate = (request: DeactivateRequest) => {
-    setPositionStatus(request.id, 'inactive');
-    setDeactivating(null);
-    toast({ tone: 'info', title: 'Position deactivated successfully.', description: `${request.name} is no longer available for new assignments.` });
+  const confirmDeactivate = async (request: DeactivateRequest) => {
+    try {
+      await setPositionStatus(request.id, 'inactive');
+      setDeactivating(null);
+      toast({ tone: 'info', title: 'Position deactivated successfully.', description: `${request.name} is no longer available for new assignments.` });
+    } catch (failure) {
+      toast({ tone: 'error', title: failure instanceof Error ? failure.message : 'Unable to deactivate position.' });
+    }
   };
 
   const addButton =
@@ -132,15 +149,15 @@ export function Positions({ simulateLoadError = false }: PositionsProps) {
     <div className="space-y-6">
       <PageHeader title="Position Management" description="Manage optional job titles shown on employee profiles." actions={addButton} />
 
-      {loadState === 'ready' && <PositionSummary positions={positions} employees={employees} />}
+      {dataState === 'ready' && <PositionSummary positions={positions} employees={employees} />}
 
       <Card bodyClassName="p-0">
-        {loadState === 'error' ?
+        {dataState === 'error' ?
         <EmptyState
           icon={CloudOffIcon}
           title="Unable to load positions."
-          description="Something went wrong while loading positions. Please try again."
-          action={<Button onClick={retry}>Try Again</Button>}
+          description={positionsError ?? 'Something went wrong while loading positions. Please try again.'}
+          action={<Button onClick={retryLoad}>Try Again</Button>}
           className="py-16" /> :
 
 
@@ -177,7 +194,7 @@ export function Positions({ simulateLoadError = false }: PositionsProps) {
               </div>
             </div>
 
-            {loadState === 'loading' ?
+            {dataState === 'loading' ?
           <LoadingState variant="table" rows={6} columns={5} label="Loading positions…" /> :
           directory.visible.length === 0 ?
           <EmptyState

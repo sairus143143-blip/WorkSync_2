@@ -1,158 +1,230 @@
-import React, { createContext, useCallback, useContext, useMemo, useRef, useState } from 'react';
-import { currentUser } from '../data/currentUser';
-import { projectActivities as seedActivities } from '../data/projectActivities';
-import { projectMembers as seedMembers } from '../data/projectMembers';
-import { projects as seedProjects } from '../data/projects';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { Project, ProjectActivity, ProjectActivityAction, ProjectFormValues, ProjectMember, ProjectStatus } from '../types/projects';
 import { employeeFullName } from '../utils/employees';
 import { nextProjectId, projectNowIso, projectStatusLabels } from '../utils/projects';
 import { useEmployees } from './EmployeesContext';
+import { useAuth } from './AuthContext';
+import { useActivity } from './ActivityContext';
+import { supabase } from '../lib/supabase';
 
 interface ProjectsContextValue {
   projects: Project[];
   members: ProjectMember[];
   activities: ProjectActivity[];
-  createProject: (values: ProjectFormValues) => Project;
-  updateProject: (id: string, values: ProjectFormValues) => void;
-  setProjectStatus: (id: string, status: ProjectStatus) => void;
-  /** Adds employees to a project. Previously removed memberships are restored. */
-  addMembers: (projectId: string, employeeIds: string[]) => void;
-  /** Ends the project relationship only — the employee record is untouched. */
-  removeMember: (memberId: string) => void;
+  loading: boolean;
+  error: string | null;
+  refresh: () => Promise<void>;
+  createProject: (values: ProjectFormValues) => Promise<Project>;
+  updateProject: (id: string, values: ProjectFormValues) => Promise<void>;
+  setProjectStatus: (id: string, status: ProjectStatus) => Promise<void>;
+  addMembers: (projectId: string, employeeIds: string[]) => Promise<void>;
+  removeMember: (memberId: string) => Promise<void>;
 }
+
+interface ProjectRow {
+  id: string; name: string; code: string; description: string; start_date: string; deadline: string;
+  status: ProjectStatus; progress: number; created_by: string; created_at: string; updated_at: string;
+}
+interface MemberRow { id: string; project_id: string; employee_id: string; assigned_at: string; status: 'active' | 'removed'; }
+interface ActivityRow { id: string; project_id: string; action: ProjectActivityAction; description: string; performed_by: string; created_at: string; }
 
 const ProjectsContext = createContext<ProjectsContextValue | null>(null);
 
-function listNames(names: string[]): string {
-  if (names.length <= 2) return names.join(' and ');
-  return `${names.length} employees`;
+function mapProject(row: ProjectRow): Project {
+  return {
+    id: row.id, name: row.name, code: row.code, description: row.description,
+    startDate: row.start_date, deadline: row.deadline, status: row.status, progress: row.progress,
+    createdBy: row.created_by, createdAt: row.created_at, updatedAt: row.updated_at
+  };
 }
-
+function mapMember(row: MemberRow): ProjectMember {
+  return { id: row.id, projectId: row.project_id, employeeId: row.employee_id, assignedAt: row.assigned_at, status: row.status };
+}
+function mapActivity(row: ActivityRow): ProjectActivity {
+  return { id: row.id, projectId: row.project_id, action: row.action, description: row.description, performedBy: row.performed_by, createdAt: row.created_at };
+}
 function toFields(values: ProjectFormValues) {
   const status = values.status as ProjectStatus;
   return {
-    name: values.name.trim(),
-    code: values.code.trim().toUpperCase(),
-    description: values.description.trim(),
-    startDate: values.startDate,
-    deadline: values.deadline,
-    status,
-    // A completed project is always 100%.
+    name: values.name.trim(), code: values.code.trim().toUpperCase(), description: values.description.trim(),
+    start_date: values.startDate, deadline: values.deadline, status,
     progress: status === 'completed' ? 100 : Number(values.progress)
   };
 }
 
-/**
- * Mock project store. Every change is made by the single system administrator and
- * recorded in the activity log. Projects and memberships are never deleted.
- */
-export function ProjectsProvider({ children }: {children: React.ReactNode;}) {
+export function ProjectsProvider({ children }: { children: React.ReactNode }) {
   const { employees } = useEmployees();
-  const [projects, setProjects] = useState<Project[]>(seedProjects);
-  const [members, setMembers] = useState<ProjectMember[]>(seedMembers);
-  const [activities, setActivities] = useState<ProjectActivity[]>(seedActivities);
-  const counter = useRef({ activity: seedActivities.length + 1, member: seedMembers.length + 1 });
+  const { user } = useAuth();
+  const { record } = useActivity();
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [members, setMembers] = useState<ProjectMember[]>([]);
+  const [activities, setActivities] = useState<ProjectActivity[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const requestId = useRef(0);
 
-  const log = useCallback((projectId: string, entries: Array<[ProjectActivityAction, string]>) => {
-    if (entries.length === 0) return;
-    const createdAt = projectNowIso();
-    const records = entries.map(([action, description]) => ({
-      id: `ACT-${String(counter.current.activity++).padStart(3, '0')}`,
-      projectId,
-      action,
-      description,
-      performedBy: currentUser.id,
-      createdAt
-    }));
-    setActivities((current) => [...current, ...records]);
+  const refresh = useCallback(async () => {
+    const request = ++requestId.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!sessionData.session) {
+        setProjects([]); setMembers([]); setActivities([]);
+        return;
+      }
+      const [projectResult, memberResult, activityResult] = await Promise.all([
+        supabase.from('projects').select('*').order('created_at', { ascending: false }),
+        supabase.from('project_members').select('*'),
+        supabase.from('project_activities').select('*').order('created_at', { ascending: false })
+      ]);
+      if (projectResult.error) throw projectResult.error;
+      if (memberResult.error) throw memberResult.error;
+      if (activityResult.error) throw activityResult.error;
+      if (request === requestId.current) {
+        setProjects(((projectResult.data ?? []) as ProjectRow[]).map(mapProject));
+        setMembers(((memberResult.data ?? []) as MemberRow[]).map(mapMember));
+        setActivities(((activityResult.data ?? []) as ActivityRow[]).map(mapActivity));
+      }
+    } catch (failure) {
+      if (request === requestId.current) {
+        setError(failure instanceof Error ? failure.message : 'Unable to load projects from Supabase.');
+        setProjects([]); setMembers([]); setActivities([]);
+      }
+    } finally {
+      if (request === requestId.current) setLoading(false);
+    }
   }, []);
 
-  const nameOf = useCallback(
-    (employeeId: string) => {
-      const e = employees.find((x) => x.id === employeeId);
-      return e ? employeeFullName(e) : 'an employee';
-    },
-    [employees]
-  );
+  useEffect(() => {
+    let active = true;
+    let timer: number | undefined;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(() => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => { if (active) void refresh(); }, 0);
+    });
+    void refresh();
+    return () => {
+      active = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+      subscription.unsubscribe();
+    };
+  }, [refresh]);
 
-  const createProject = useCallback(
-    (values: ProjectFormValues) => {
-      const now = projectNowIso();
-      const record: Project = { id: nextProjectId(projects), ...toFields(values), createdBy: currentUser.id, createdAt: now, updatedAt: now };
-      setProjects((current) => [...current, record]);
-      log(record.id, [['project_created', 'Admin created the project.']]);
-      return record;
-    },
-    [projects, log]
-  );
+  const nameOf = useCallback((employeeId: string) => {
+    const employee = employees.find((item) => item.id === employeeId);
+    return employee ? employeeFullName(employee) : 'an employee';
+  }, [employees]);
 
-  const updateProject = useCallback(
-    (id: string, values: ProjectFormValues) => {
-      const existing = projects.find((p) => p.id === id);
-      if (!existing) return;
-      const fields = toFields(values);
-      setProjects((current) => current.map((p) => p.id === id ? { ...p, ...fields, updatedAt: projectNowIso() } : p));
-
-      const entries: Array<[ProjectActivityAction, string]> = [];
-      const detailsChanged = (['name', 'code', 'description', 'startDate', 'deadline'] as const).some(
-        (key) => existing[key] !== fields[key]
-      );
-      if (detailsChanged) entries.push(['project_updated', 'Admin updated the project details.']);
-      if (existing.status !== fields.status) entries.push(['status_changed', `Admin changed status to ${projectStatusLabels[fields.status]}.`]);
-      if (existing.progress !== fields.progress) entries.push(['progress_updated', `Admin updated project progress to ${fields.progress}%.`]);
-      log(id, entries);
-    },
-    [projects, log]
-  );
-
-  const setProjectStatus = useCallback(
-    (id: string, status: ProjectStatus) => {
-      const existing = projects.find((p) => p.id === id);
-      if (!existing || existing.status === status) return;
-      const progress = status === 'completed' ? 100 : existing.progress;
-      setProjects((current) => current.map((p) => p.id === id ? { ...p, status, progress, updatedAt: projectNowIso() } : p));
-      const entries: Array<[ProjectActivityAction, string]> = [['status_changed', `Admin changed status to ${projectStatusLabels[status]}.`]];
-      if (progress !== existing.progress) entries.push(['progress_updated', `Admin updated project progress to ${progress}%.`]);
-      log(id, entries);
-    },
-    [projects, log]
-  );
-
-  const addMembers = useCallback(
-    (projectId: string, employeeIds: string[]) => {
-      const now = projectNowIso();
-      const ids = employeeIds.filter((employeeId) => !members.some((m) => m.projectId === projectId && m.employeeId === employeeId && m.status === 'active'));
-      if (ids.length === 0) return;
-      setMembers((current) => {
-        const next = [...current];
-        for (const employeeId of ids) {
-          const previous = next.findIndex((m) => m.projectId === projectId && m.employeeId === employeeId);
-          if (previous >= 0) next[previous] = { ...next[previous], status: 'active', assignedAt: now };else
-          next.push({ id: `PM-${String(counter.current.member++).padStart(3, '0')}`, projectId, employeeId, assignedAt: now, status: 'active' });
-        }
-        return next;
+  const saveActivities = useCallback(async (projectId: string, entries: Array<[ProjectActivityAction, string]>) => {
+    if (!entries.length || !user) return;
+    const records = entries.map(([action, description]) => ({
+      id: `ACT-${crypto.randomUUID()}`, project_id: projectId, action, description,
+      performed_by: user.id, created_at: projectNowIso()
+    }));
+    const { data, error: insertError } = await supabase.from('project_activities').insert(records).select('*');
+    if (insertError) throw insertError;
+    setActivities((current) => [...((data ?? []) as ActivityRow[]).map(mapActivity), ...current]);
+    for (const [action, description] of entries) {
+      await record({
+        action: action.replace(/_/g, ' '),
+        module: 'Projects',
+        description,
+        relatedRecord: projectId
       });
-      setProjects((current) => current.map((p) => p.id === projectId ? { ...p, updatedAt: now } : p));
-      log(projectId, [['member_added', `Admin assigned ${listNames(ids.map(nameOf))}.`]]);
-    },
-    [members, log, nameOf]
-  );
+    }
+  }, [record, user]);
 
-  const removeMember = useCallback(
-    (memberId: string) => {
-      const member = members.find((m) => m.id === memberId);
-      if (!member) return;
-      setMembers((current) => current.map((m) => m.id === memberId ? { ...m, status: 'removed' } : m));
-      setProjects((current) => current.map((p) => p.id === member.projectId ? { ...p, updatedAt: projectNowIso() } : p));
-      log(member.projectId, [['member_removed', `Admin removed ${nameOf(member.employeeId)}.`]]);
-    },
-    [members, log, nameOf]
-  );
+  const createProject = useCallback(async (values: ProjectFormValues) => {
+    if (user?.role !== 'admin') throw new Error('Only the administrator can create projects.');
+    const now = new Date().toISOString();
+    const row = { id: nextProjectId(projects), ...toFields(values), created_by: user.id, created_at: now, updated_at: now };
+    const { data, error: insertError } = await supabase.from('projects').insert(row).select('*').single();
+    if (insertError) { setError(insertError.message); throw insertError; }
+    const created = mapProject(data as ProjectRow);
+    await saveActivities(created.id, [['project_created', 'Admin created the project.']]);
+    setProjects((current) => [created, ...current]);
+    setError(null);
+    return created;
+  }, [projects, saveActivities, user]);
 
-  const value = useMemo(
-    () => ({ projects, members, activities, createProject, updateProject, setProjectStatus, addMembers, removeMember }),
-    [projects, members, activities, createProject, updateProject, setProjectStatus, addMembers, removeMember]
-  );
+  const updateProject = useCallback(async (id: string, values: ProjectFormValues) => {
+    if (user?.role !== 'admin') throw new Error('Only the administrator can update projects.');
+    const existing = projects.find((project) => project.id === id);
+    if (!existing) throw new Error('Project not found.');
+    const fields = toFields(values);
+    const { data, error: updateError } = await supabase.from('projects')
+      .update({ ...fields, updated_at: new Date().toISOString() }).eq('id', id).select('*').single();
+    if (updateError) { setError(updateError.message); throw updateError; }
+    const entries: Array<[ProjectActivityAction, string]> = [];
+    if (['name', 'code', 'description', 'startDate', 'deadline'].some((key) => existing[key as keyof Project] !== fields[key as keyof typeof fields])) {
+      entries.push(['project_updated', 'Admin updated the project details.']);
+    }
+    if (existing.status !== fields.status) entries.push(['status_changed', `Admin changed status to ${projectStatusLabels[fields.status]}.`]);
+    if (existing.progress !== fields.progress) entries.push(['progress_updated', `Admin updated project progress to ${fields.progress}%.`]);
+    await saveActivities(id, entries);
+    setProjects((current) => current.map((project) => project.id === id ? mapProject(data as ProjectRow) : project));
+    setError(null);
+  }, [projects, saveActivities, user]);
+
+  const setProjectStatus = useCallback(async (id: string, status: ProjectStatus) => {
+    if (user?.role !== 'admin') throw new Error('Only the administrator can change project status.');
+    const existing = projects.find((project) => project.id === id);
+    if (!existing || existing.status === status) return;
+    const progress = status === 'completed' ? 100 : existing.progress;
+    const { data, error: updateError } = await supabase.from('projects')
+      .update({ status, progress, updated_at: new Date().toISOString() }).eq('id', id).select('*').single();
+    if (updateError) { setError(updateError.message); throw updateError; }
+    const entries: Array<[ProjectActivityAction, string]> = [['status_changed', `Admin changed status to ${projectStatusLabels[status]}.`]];
+    if (progress !== existing.progress) entries.push(['progress_updated', `Admin updated project progress to ${progress}%.`]);
+    await saveActivities(id, entries);
+    setProjects((current) => current.map((project) => project.id === id ? mapProject(data as ProjectRow) : project));
+    setError(null);
+  }, [projects, saveActivities, user]);
+
+  const addMembers = useCallback(async (projectId: string, employeeIds: string[]) => {
+    if (user?.role !== 'admin') throw new Error('Only the administrator can manage project members.');
+    const ids = employeeIds.filter((employeeId) => !members.some((item) => item.projectId === projectId && item.employeeId === employeeId && item.status === 'active'));
+    if (!ids.length) return;
+    const now = new Date().toISOString();
+    const rows = ids.map((employeeId) => ({
+      id: `PM-${crypto.randomUUID()}`, project_id: projectId, employee_id: employeeId, assigned_at: now, status: 'active'
+    }));
+    const { data, error: insertError } = await supabase.from('project_members')
+      .upsert(rows, { onConflict: 'project_id,employee_id' }).select('*');
+    if (insertError) { setError(insertError.message); throw insertError; }
+    const activityNames = ids.length <= 2 ? ids.map(nameOf).join(' and ') : `${ids.length} employees`;
+    await saveActivities(projectId, [['member_added', `Admin assigned ${activityNames}.`]]);
+    setMembers((current) => {
+      const updated = [...current];
+      for (const row of (data ?? []) as MemberRow[]) {
+        const index = updated.findIndex((member) => member.projectId === row.project_id && member.employeeId === row.employee_id);
+        const member = mapMember(row);
+        if (index >= 0) updated[index] = member; else updated.push(member);
+      }
+      return updated;
+    });
+    setProjects((current) => current.map((project) => project.id === projectId ? { ...project, updatedAt: now } : project));
+  }, [members, nameOf, saveActivities, user]);
+
+  const removeMember = useCallback(async (memberId: string) => {
+    if (user?.role !== 'admin') throw new Error('Only the administrator can manage project members.');
+    const member = members.find((item) => item.id === memberId);
+    if (!member) return;
+    const now = new Date().toISOString();
+    const { data, error: updateError } = await supabase.from('project_members')
+      .update({ status: 'removed' }).eq('id', memberId).select('*').single();
+    if (updateError) { setError(updateError.message); throw updateError; }
+    await saveActivities(member.projectId, [['member_removed', `Admin removed ${nameOf(member.employeeId)}.`]]);
+    setMembers((current) => current.map((item) => item.id === memberId ? mapMember(data as MemberRow) : item));
+    setProjects((current) => current.map((project) => project.id === member.projectId ? { ...project, updatedAt: now } : project));
+  }, [members, nameOf, saveActivities, user]);
+
+  const value = useMemo(() => ({
+    projects, members, activities, loading, error, refresh,
+    createProject, updateProject, setProjectStatus, addMembers, removeMember
+  }), [projects, members, activities, loading, error, refresh, createProject, updateProject, setProjectStatus, addMembers, removeMember]);
   return <ProjectsContext.Provider value={value}>{children}</ProjectsContext.Provider>;
 }
 

@@ -84,7 +84,7 @@ export function PositionDetailsModal({ position: open, employees, onClose, onEdi
                         <p className="truncate text-sm font-medium text-ink">{name}</p>
                         <p className="text-xs tabular-nums text-muted">{e.employeeNumber}</p>
                       </div>
-                      <EmploymentStatusBadge status={e.employmentStatus} />
+                      {e.employmentStatus ? <EmploymentStatusBadge status={e.employmentStatus} /> : <span className="text-xs text-muted">Status not provided</span>}
                     </li>);
 
             })}

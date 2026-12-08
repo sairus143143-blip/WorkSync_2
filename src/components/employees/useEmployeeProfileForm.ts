@@ -21,16 +21,16 @@ function initialValues(editing: EmployeeView | undefined, suggestedNumber: strin
       email: editing.user?.email ?? '',
       password: '',
       confirmPassword: '',
-      firstName: e.firstName,
-      middleName: e.middleName,
-      lastName: e.lastName,
-      phone: e.phone,
-      address: e.address,
-      avatar: e.avatar,
-      employeeNumber: e.employeeNumber,
-      positionId: e.positionId,
-      dateHired: e.dateHired,
-      employmentStatus: e.employmentStatus
+      firstName: e.firstName ?? e.fullName,
+      middleName: e.middleName ?? '',
+      lastName: e.lastName ?? '',
+      phone: e.phone ?? '',
+      address: e.address ?? '',
+      avatar: e.avatar ?? null,
+      employeeNumber: e.employeeNumber ?? e.id,
+      positionId: e.positionId ?? '',
+      dateHired: e.dateHired ?? '',
+      employmentStatus: e.employmentStatus ?? ''
     };
   }
   return {

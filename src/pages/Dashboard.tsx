@@ -22,15 +22,25 @@ import { EmployeeDashboard } from './EmployeeDashboard';
 
 export function Dashboard() {
   const [showNotice, setShowNotice] = useState(true);
-  const { employees } = useEmployees();
+  const { employees, loading: employeesLoading, error: employeesError } = useEmployees();
   const { records } = useAttendance();
   const { projects } = useProjects();
   const { tasks } = useTasks();
   const { user } = useAuth();
   const metrics = calculateDashboardMetrics(employees, records, projects, tasks, workSchedule.today);
   const liveStats = summaryStats.map((stat) => {
-    const values: Record<string, string> = { total: String(metrics.totalEmployees), active: String(metrics.activeEmployees), present: String(metrics.present), late: String(metrics.late), absent: String(metrics.absent), projects: String(metrics.activeProjects), pending: String(metrics.pendingTasks), overdue: String(metrics.overdueTasks) };
-    return { ...stat, value: values[stat.id] ?? '0', delta: undefined, trend: undefined, hint: stat.id === 'present' ? `${metrics.onLeave} on approved leave` : stat.hint };
+    const show = (value: number | null) => value === null ? '—' : String(value);
+    const values: Record<string, string> = { total: employeesLoading ? '—' : String(metrics.totalEmployees), active: employeesLoading ? '—' : show(metrics.activeEmployees), present: employeesLoading ? '—' : show(metrics.present), late: employeesLoading ? '—' : show(metrics.late), absent: employeesLoading ? '—' : show(metrics.absent), projects: String(metrics.activeProjects), pending: String(metrics.pendingTasks), overdue: String(metrics.overdueTasks) };
+    const attendanceUnavailable = metrics.present === null;
+    return {
+      ...stat,
+      value: values[stat.id] ?? '0',
+      delta: undefined,
+      trend: undefined,
+      hint: (employeesLoading || attendanceUnavailable) && ['active', 'present', 'late', 'absent'].includes(stat.id)
+        ? 'Not available in the employees table'
+        : stat.id === 'present' ? `${metrics.onLeave ?? 0} on approved leave` : stat.hint
+    };
   });
 
   if (user?.role === 'employee') return <EmployeeDashboard />;
@@ -43,10 +53,11 @@ export function Dashboard() {
       
 
       {showNotice &&
-      <Alert tone="info" title="You're viewing sample data" onDismiss={() => setShowNotice(false)}>
-          WorkSync – Employee Workforce &amp; Productivity Management Platform is a frontend prototype. All figures are mock values.
+      <Alert tone="info" title="Employee directory is connected to Supabase" onDismiss={() => setShowNotice(false)}>
+          Attendance, projects, and task records remain local prototype data. Employee assignment reconciliation is deferred, so existing legacy assignments are not changed.
         </Alert>
       }
+      {employeesError && <Alert tone="danger" title="Unable to load employee data from Supabase.">{employeesError}</Alert>}
 
       <QuickActions />
 

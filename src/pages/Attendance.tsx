@@ -28,11 +28,16 @@ interface AttendanceProps {
 type AttendanceTab = 'daily' | 'history';
 
 export function Attendance({ simulateLoadError = false }: AttendanceProps) {
-  const { schedule, records, saveRecord } = useAttendance();
+  const { schedule, records, saveRecord, loading: recordsLoading, error: recordsError, refresh } = useAttendance();
   const { employees } = useEmployees();
   const { positions } = useOrganization();
   const { toast } = useToast();
   const { state: loadState, retry } = useSimulatedLoad(simulateLoadError);
+  const dataState = recordsError ? 'error' : recordsLoading ? 'loading' : loadState;
+  const retryLoad = () => {
+    if (recordsError) void refresh();
+    else retry();
+  };
 
   const [tab, setTab] = useState<AttendanceTab>('daily');
   const [date, setDate] = useState(schedule.today);
@@ -63,10 +68,14 @@ export function Attendance({ simulateLoadError = false }: AttendanceProps) {
     setFormTarget(row.record ? { record: row.record } : { employeeId: row.employee.id, date: row.date });
   };
 
-  const submitForm = (values: AttendanceFormValues, editingId?: string) => {
-    saveRecord(values, editingId);
-    toast({ title: editingId ? 'Attendance record updated successfully.' : 'Attendance recorded successfully.' });
-    setFormTarget(null);
+  const submitForm = async (values: AttendanceFormValues, editingId?: string) => {
+    try {
+      await saveRecord(values, editingId);
+      toast({ title: editingId ? 'Attendance record updated successfully.' : 'Attendance recorded successfully.' });
+      setFormTarget(null);
+    } catch (failure) {
+      toast({ tone: 'error', title: failure instanceof Error ? failure.message : 'Unable to save attendance record.' });
+    }
   };
 
   const exportReport = () =>
@@ -89,17 +98,17 @@ export function Attendance({ simulateLoadError = false }: AttendanceProps) {
         } />
       
 
-      {loadState === 'error' ?
+      {dataState === 'error' ?
       <Card>
           <EmptyState
           icon={CloudOffIcon}
           title="Unable to load attendance records."
-          description="Something went wrong while loading attendance. Please try again."
-          action={<Button onClick={retry}>Try Again</Button>}
+          description={recordsError ?? 'Something went wrong while loading attendance. Please try again.'}
+          action={<Button onClick={retryLoad}>Try Again</Button>}
           className="py-16" />
         
         </Card> :
-      loadState === 'loading' ?
+      dataState === 'loading' ?
       <Card bodyClassName="p-0">
           <LoadingState variant="table" rows={7} columns={6} label="Loading attendance records…" />
         </Card> :

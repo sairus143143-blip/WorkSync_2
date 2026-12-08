@@ -8,13 +8,14 @@ function compare(a: EmployeeView, b: EmployeeView, key: EmployeeSortKey): number
     case 'name':
       return a.fullName.localeCompare(b.fullName);
     case 'employeeNumber':
-      return a.employee.employeeNumber.localeCompare(b.employee.employeeNumber);
+      return (a.employee.employeeNumber ?? a.employee.id).localeCompare(b.employee.employeeNumber ?? b.employee.id);
     case 'position':
       return (a.position?.name ?? '').localeCompare(b.position?.name ?? '');
     case 'dateHired':
-      return a.employee.dateHired.localeCompare(b.employee.dateHired);
+      return (a.employee.dateHired ?? '').localeCompare(b.employee.dateHired ?? '');
     case 'status':
-      return statusOrder[a.employee.employmentStatus] - statusOrder[b.employee.employmentStatus];
+      return (a.employee.employmentStatus ? statusOrder[a.employee.employmentStatus] : 3) -
+        (b.employee.employmentStatus ? statusOrder[b.employee.employmentStatus] : 3);
   }
 }
 
@@ -28,7 +29,7 @@ export function useEmployeeDirectory(views: EmployeeView[]) {
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     const filtered = views.filter((v) => {
-      const haystack = [v.fullName, v.employee.employeeNumber, v.user?.email ?? '', v.position?.name ?? ''].
+      const haystack = [v.fullName, v.employee.employeeNumber ?? v.employee.id, v.user?.email ?? '', v.position?.name ?? ''].
       join(' ').
       toLowerCase();
       return (

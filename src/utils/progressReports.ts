@@ -1,9 +1,9 @@
-import { format } from 'date-fns';
 import type { Task } from '../types/tasks';
 import type { TaskReportPeriod } from '../types/progressReports';
+import { PROJECT_TODAY } from './projects';
 
 export function currentDateOnly(): string {
-  return format(new Date(), 'yyyy-MM-dd');
+  return PROJECT_TODAY;
 }
 
 function addCalendarDays(date: string, days: number): string {

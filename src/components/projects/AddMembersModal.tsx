@@ -1,16 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { CheckIcon, SearchXIcon } from 'lucide-react';
-import type { Employee, EmploymentStatusFilter } from '../../types/employees';
+import type { Employee } from '../../types/employees';
 import type { Position } from '../../types/organization';
 import { cn } from '../../utils/cn';
-import { employeeFullName, employmentStatusLabels } from '../../utils/employees';
-import { findPosition } from '../../utils/organization';
+import { employeeFullName } from '../../utils/employees';
 import { Avatar } from '../ui/Avatar';
 import { Button } from '../ui/Button';
 import { EmptyState } from '../ui/EmptyState';
 import { Modal } from '../ui/Modal';
 import { SearchInput } from '../ui/SearchInput';
-import { Select } from '../ui/Select';
 
 interface AddMembersModalProps {
   open: boolean;
@@ -23,11 +21,9 @@ interface AddMembersModalProps {
   onSubmit: (employeeIds: string[]) => void;
 }
 
-/** Multi-select of employees. Only active, non-member employees can be selected. */
-export function AddMembersModal({ open, projectName, employees, positions, currentMemberIds, onClose, onSubmit }: AddMembersModalProps) {
+/** Multi-select of non-member employees; employment status is not stored in the Supabase table. */
+export function AddMembersModal({ open, projectName, employees, currentMemberIds, onClose, onSubmit }: AddMembersModalProps) {
   const [query, setQuery] = useState('');
-  const [positionId, setPositionId] = useState('all');
-  const [status, setStatus] = useState<EmploymentStatusFilter>('active');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const lastName = useRef(projectName);
   if (open) lastName.current = projectName;
@@ -35,8 +31,6 @@ export function AddMembersModal({ open, projectName, employees, positions, curre
   useEffect(() => {
     if (!open) return;
     setQuery('');
-    setPositionId('all');
-    setStatus('active');
     setSelected(new Set());
   }, [open]);
 
@@ -44,16 +38,13 @@ export function AddMembersModal({ open, projectName, employees, positions, curre
     const q = query.trim().toLowerCase();
     return employees
       .filter((employee) =>
-        (positionId === 'all' || employee.positionId === positionId) &&
-        (status === 'all' || employee.employmentStatus === status) &&
-        (!q || `${employeeFullName(employee)} ${employee.employeeNumber}`.toLowerCase().includes(q))
+        (!q || `${employeeFullName(employee)} ${employee.id} ${employee.jobTitle ?? ''} ${employee.team ?? ''}`.toLowerCase().includes(q))
       )
       .sort((a, b) => employeeFullName(a).localeCompare(employeeFullName(b)));
-  }, [employees, query, positionId, status]);
+  }, [employees, query]);
 
   const reasonDisabled = (e: Employee): string | null => {
     if (currentMemberIds.has(e.id)) return 'Already a member';
-    if (e.employmentStatus !== 'active') return employmentStatusLabels[e.employmentStatus];
     return null;
   };
 
@@ -71,7 +62,7 @@ export function AddMembersModal({ open, projectName, employees, positions, curre
       onClose={onClose}
       size="lg"
       title="Add Members"
-      description={`Select employees to add to ${lastName.current}. Only active employees can be assigned.`}
+      description={`Select employees to add to ${lastName.current}. Employment status is not stored in Supabase.`}
       footer={
       <>
           <Button variant="secondary" onClick={onClose}>
@@ -84,28 +75,7 @@ export function AddMembersModal({ open, projectName, employees, positions, curre
       }>
       
       <div className="space-y-3">
-        <SearchInput value={query} onChange={setQuery} label="Search employees" placeholder="Search employees..." />
-        <div className="grid gap-3 sm:grid-cols-2">
-          <Select
-            hideLabel
-            label="Position"
-            value={positionId}
-            onChange={(e) => setPositionId(e.target.value)}
-            options={[{ value: 'all', label: 'All Positions' }, ...positions.map((p) => ({ value: p.id, label: p.name }))]} />
-          
-          <Select
-            hideLabel
-            label="Employment status"
-            value={status}
-            onChange={(e) => setStatus(e.target.value as EmploymentStatusFilter)}
-            options={[
-            { value: 'all', label: 'All statuses' },
-            { value: 'active', label: 'Active' },
-            { value: 'on_leave', label: 'On Leave' },
-            { value: 'inactive', label: 'Inactive' }]
-            } />
-          
-        </div>
+        <SearchInput value={query} onChange={setQuery} label="Search employees" placeholder="Search by name, ID, title, or team…" />
 
         {visible.length === 0 ?
         <EmptyState icon={SearchXIcon} title="No employees found." description="Try adjusting your search or filters." className="py-8" /> :
@@ -138,7 +108,7 @@ export function AddMembersModal({ open, projectName, employees, positions, curre
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium text-ink">{name}</span>
                       <span className="block truncate text-[13px] text-muted">
-                        {e.employeeNumber} · {findPosition(positions, e.positionId)?.name ?? 'No position'}
+                        {e.jobTitle ?? '—'} · {e.team ?? '—'} · {e.id}
                       </span>
                     </span>
                     {reason && <span className="shrink-0 text-xs text-muted">{reason}</span>}

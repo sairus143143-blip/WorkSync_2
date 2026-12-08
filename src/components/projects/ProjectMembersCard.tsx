@@ -18,7 +18,7 @@ interface MemberRow {
   member: ProjectMember;
   employee: Employee;
   name: string;
-  position?: Position;
+  position: Position | undefined;
 }
 
 interface ProjectMembersCardProps {
@@ -42,7 +42,7 @@ ref)
       member,
       employee,
       name: employeeFullName(employee),
-      position: findPosition(positions, employee.positionId)
+      position: employee.positionId ? findPosition(positions, employee.positionId) : undefined
     };
   }).
   filter((r): r is MemberRow => r !== null).
@@ -57,7 +57,7 @@ ref)
           <Avatar name={r.name} src={r.employee.avatar ?? undefined} size="sm" />
           <div className="min-w-0">
             <p className="truncate font-medium text-ink">{r.name}</p>
-            <p className="text-[13px] tabular-nums text-muted">{r.employee.employeeNumber}</p>
+            <p className="text-[13px] tabular-nums text-muted">{r.employee.employeeNumber ?? r.employee.id}</p>
           </div>
         </div>
 
@@ -77,9 +77,10 @@ ref)
           <Badge tone="success" dot>
             Active
           </Badge>
-          {r.employee.employmentStatus !== 'active' &&
+          {r.employee.employmentStatus && r.employee.employmentStatus !== 'active' &&
       <span className="whitespace-nowrap text-xs text-muted">Employee {employmentStatusLabels[r.employee.employmentStatus].toLowerCase()}</span>
       }
+          {!r.employee.employmentStatus && <span className="whitespace-nowrap text-xs text-muted">Work status not provided</span>}
         </div>
 
   },

@@ -25,7 +25,7 @@ export const navigation: NavEntry[] = [
   label: 'Workforce',
   icon: NetworkIcon,
   children: [
-  { label: 'Employees', path: '/employees', icon: UsersRoundIcon, roles: ['admin'] },
+  { label: 'Employees', path: '/employees', icon: UsersRoundIcon },
   { label: 'Positions', path: '/positions', icon: BriefcaseIcon, roles: ['admin'] }]
 
 },

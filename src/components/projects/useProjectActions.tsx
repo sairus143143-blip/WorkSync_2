@@ -31,22 +31,30 @@ export function useProjectActions(options: {onCreated?: (project: Project) => vo
   };
   const openStatus = (project: Project) => setStatusProjectId(project.id);
 
-  const submitForm = (values: ProjectFormValues) => {
-    if (editing) {
-      updateProject(editing.id, values);
-      toast({ title: 'Project updated successfully.' });
-    } else {
-      const created = createProject(values);
-      toast({ title: 'Project created successfully.', description: `${created.code} · ${created.name}` });
-      options.onCreated?.(created);
+  const submitForm = async (values: ProjectFormValues) => {
+    try {
+      if (editing) {
+        await updateProject(editing.id, values);
+        toast({ title: 'Project updated successfully.' });
+      } else {
+        const created = await createProject(values);
+        toast({ title: 'Project created successfully.', description: `${created.code} · ${created.name}` });
+        options.onCreated?.(created);
+      }
+      setForm(null);
+    } catch (failure) {
+      toast({ tone: 'error', title: failure instanceof Error ? failure.message : 'Unable to save project.' });
     }
-    setForm(null);
   };
 
-  const confirmStatus = (project: Project, status: ProjectStatus) => {
-    setProjectStatus(project.id, status);
-    setStatusProjectId(null);
-    toast({ title: 'Project status updated successfully.' });
+  const confirmStatus = async (project: Project, status: ProjectStatus) => {
+    try {
+      await setProjectStatus(project.id, status);
+      setStatusProjectId(null);
+      toast({ title: 'Project status updated successfully.' });
+    } catch (failure) {
+      toast({ tone: 'error', title: failure instanceof Error ? failure.message : 'Unable to update project status.' });
+    }
   };
 
   const dialogs =

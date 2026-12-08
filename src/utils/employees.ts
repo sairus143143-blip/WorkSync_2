@@ -15,7 +15,8 @@ export const employmentStatusLabels: Record<EmploymentStatus, string> = {
 /** Employees hired within this many days count as new hires. */
 export const NEW_HIRE_WINDOW_DAYS = 90;
 
-export function employeeFullName(e: Pick<Employee, 'firstName' | 'middleName' | 'lastName'>, withMiddle = false): string {
+export function employeeFullName(e: Employee, withMiddle = false): string {
+  if (e.fullName) return e.fullName;
   return [e.firstName, withMiddle ? e.middleName : '', e.lastName].filter(Boolean).join(' ');
 }
 
@@ -27,8 +28,8 @@ positions: Position[])
 : EmployeeView[] {
   return list.map((employee) => ({
     employee,
-    user: users.find((u) => u.id === employee.userId),
-    position: findPosition(positions, employee.positionId),
+    user: employee.userId ? users.find((u) => u.id === employee.userId) : undefined,
+    position: employee.positionId ? findPosition(positions, employee.positionId) : undefined,
     fullName: employeeFullName(employee)
   }));
 }
@@ -45,6 +46,7 @@ export function summarizeEmployees(list: Employee[], now: Date = new Date()) {
     inactive: list.filter((e) => e.employmentStatus === 'inactive').length,
     onLeave: list.filter((e) => e.employmentStatus === 'on_leave').length,
     newHires: list.filter((e) => {
+      if (!e.dateHired) return false;
       const days = differenceInCalendarDays(now, parseISO(e.dateHired));
       return days >= 0 && days <= NEW_HIRE_WINDOW_DAYS;
     }).length
@@ -54,8 +56,8 @@ export function summarizeEmployees(list: Employee[], now: Date = new Date()) {
 export function nextEmployeeNumber(list: Employee[], now: Date = new Date()): string {
   const prefix = `EMP-${now.getFullYear()}-`;
   const max = list.
-  filter((e) => e.employeeNumber.startsWith(prefix)).
-  reduce((highest, e) => Math.max(highest, Number(e.employeeNumber.slice(prefix.length)) || 0), 0);
+  filter((e) => e.employeeNumber?.startsWith(prefix)).
+  reduce((highest, e) => Math.max(highest, Number(e.employeeNumber?.slice(prefix.length)) || 0), 0);
   return `${prefix}${String(max + 1).padStart(3, '0')}`;
 }
 
@@ -64,8 +66,8 @@ export function nextEmployeeId(list: Employee[]): string {
   return `EMP-${String(max + 1).padStart(3, '0')}`;
 }
 
-export function formatDateHired(isoDate: string): string {
-  return formatConfiguredDate(isoDate);
+export function formatDateHired(isoDate?: string | null): string {
+  return isoDate ? formatConfiguredDate(isoDate) : '—';
 }
 
 // ---------- Validation ----------
@@ -105,7 +107,7 @@ export function validateEmployeeForm(values: EmployeeFormValues, ctx: EmployeeVa
   if (values.phone.trim() && !PHONE_PATTERN.test(values.phone.trim())) errors.phone = 'Please enter a valid phone number.';
 
   if (!number) errors.employeeNumber = 'Employee number is required.';else
-  if (ctx.employees.some((e) => e.employeeNumber.toUpperCase() === number && e.id !== editing?.id))
+  if (ctx.employees.some((e) => e.employeeNumber?.toUpperCase() === number && e.id !== editing?.id))
   errors.employeeNumber = 'Employee number already exists.';
 
   const position = values.positionId ? findPosition(ctx.positions, values.positionId) : undefined;

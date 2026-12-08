@@ -7,7 +7,6 @@ import { Button } from '../components/ui/Button';
 import { Input } from '../components/ui/Input';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
-import { demoCredentials } from '../data/mockAuth';
 import { validateEmail, validatePassword } from '../utils/validation';
 import { useSettings } from '../contexts/SettingsContext';
 
@@ -51,7 +50,7 @@ export function Login() {
     if (submitted) setErrors((e) => ({ ...e, password: validatePassword(value) }));
   };
 
-  const onSubmit = (event: React.FormEvent) => {
+  const onSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     setSubmitted(true);
     const nextErrors = validate(email, password);
@@ -60,23 +59,15 @@ export function Login() {
 
     setLoading(true);
     setAuthError(null);
-    window.setTimeout(() => {
-      const ok = login(email, password, remember);
+    try {
+      await login(email, password, remember);
+      navigate('/dashboard', { replace: true });
+      toast({ title: 'Welcome back', description: `You are signed in to ${settings.systemName}.` });
+    } catch (error) {
+      setAuthError(error instanceof Error ? error.message : 'Invalid email or password.');
+    } finally {
       setLoading(false);
-      if (ok) {
-        navigate('/dashboard', { replace: true });
-        toast({ title: 'Welcome back', description: `You are signed in to ${settings.systemName}.` });
-      } else {
-        setAuthError('Invalid email or password.');
-      }
-    }, 600);
-  };
-
-  const fillDemo = () => {
-    setEmail(demoCredentials.email);
-    setPassword(demoCredentials.password);
-    setErrors({});
-    setAuthError(null);
+    }
   };
 
   return (
@@ -141,21 +132,6 @@ export function Login() {
         </Button>
       </form>
 
-      <div className="mt-8 rounded-xl border border-dashed border-line bg-surface p-4">
-        <p className="text-[13px] font-medium text-ink">Prototype demo access</p>
-        <p className="mt-1 text-[13px] leading-relaxed text-muted">
-          Temporary mock account for testing this frontend only — not a real or production credential.
-        </p>
-        <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-[13px]">
-          <dt className="text-muted">Email</dt>
-          <dd className="font-mono text-ink">{demoCredentials.email}</dd>
-          <dt className="text-muted">Password</dt>
-          <dd className="font-mono text-ink">{demoCredentials.password}</dd>
-        </dl>
-        <Button variant="secondary" size="sm" className="mt-3" onClick={fillDemo}>
-          Fill demo credentials
-        </Button>
-      </div>
       <p className="mt-6 text-center text-[13px] text-muted">
         New to WorkSync?{' '}
         <Link to="/sign-up" className={linkClass}>Create an employee account</Link>

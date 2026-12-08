@@ -1,6 +1,7 @@
 import { format, parseISO } from 'date-fns';
 import { ArrowRightIcon, CheckCircle2Icon, ClipboardCheckIcon, Clock3Icon, ListChecksIcon, TriangleAlertIcon } from 'lucide-react';
 import { Link } from 'react-router-dom';
+import { Alert } from '../components/ui/Alert';
 import { Card } from '../components/ui/Card';
 import { PageHeader } from '../components/ui/PageHeader';
 import { StatCard } from '../components/ui/StatCard';
@@ -13,7 +14,7 @@ import { isTaskOverdue } from '../utils/tasks';
 
 export function EmployeeDashboard() {
   const { user } = useAuth();
-  const { employees } = useEmployees();
+  const { employees, loading: employeesLoading, error: employeesError } = useEmployees();
   const { tasks, activities } = useTasks();
   const { reports } = useProgressReports();
   const employee = employees.find((item) => item.userId === user?.id);
@@ -36,6 +37,12 @@ export function EmployeeDashboard() {
   return (
     <div className="space-y-6">
       <PageHeader title={`Welcome, ${user?.name.split(' ')[0] ?? 'there'}`} description="Your assigned work, upcoming deadlines, and weekly reporting." />
+      {employeesError && <Alert tone="danger" title="Unable to load your employee record.">{employeesError}</Alert>}
+      {!employeesLoading && employee && (
+        <Alert tone="info" title="Existing task links have not been reconciled">
+          Previously stored project memberships and task assignments still use legacy employee IDs. They remain unchanged and may not appear here until an administrator maps them to your Supabase Employee ID.
+        </Alert>
+      )}
       <section aria-label="My work summary" className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
         <StatCard label="Assigned tasks" value={String(mine.length)} icon={ListChecksIcon} tone="primary" />
         <StatCard label="In progress" value={String(inProgress.length)} icon={Clock3Icon} tone="warning" />

@@ -1,8 +1,9 @@
+import { format } from 'date-fns';
 import type { WorkSchedule } from '../types/attendance';
 
-/** Mock standard schedule for the prototype. Replace with real configuration later. */
+/** Default work schedule; the current date is computed locally rather than pinned to demo data. */
 export const workSchedule: WorkSchedule = {
-  today: '2026-10-05',
+  today: format(new Date(), 'yyyy-MM-dd'),
   expectedStart: '08:00',
   expectedEnd: '17:00',
   lunchStart: '12:00',

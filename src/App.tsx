@@ -1,4 +1,4 @@
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { MotionConfig } from 'framer-motion';
 import { ProtectedRoute } from './components/auth/ProtectedRoute';
 import { PublicOnlyRoute } from './components/auth/PublicOnlyRoute';
@@ -24,6 +24,8 @@ import { DataManagement } from './pages/DataManagement';
 import { Employees } from './pages/Employees';
 import { ForgotPassword } from './pages/ForgotPassword';
 import { Login } from './pages/Login';
+import { LandingPage } from './pages/LandingPage';
+import { ResetPassword } from './pages/ResetPassword';
 import { SignUp } from './pages/SignUp';
 import { NotFound } from './pages/NotFound';
 import { Notifications } from './pages/Notifications';
@@ -57,30 +59,31 @@ export function App({ simulateLoadErrors = false }: AppProps) {
   return (
     <MotionConfig reducedMotion="user">
       <BrowserRouter>
-        <UsersProvider>
-          <OrganizationProvider>
-            <EmployeesProvider>
-              <AuthProvider>
-                <SettingsProvider>
-                  <NotificationProvider>
-                    <ActivityProvider>
+        <EmployeesProvider>
+          <AuthProvider>
+            <ActivityProvider>
+              <OrganizationProvider>
+                <UsersProvider>
+                  <SettingsProvider>
+                    <NotificationProvider>
                       <AttendanceProvider>
                         <ProjectsProvider>
                           <TasksProvider>
                            <ProgressReportsProvider>
             <ToastProvider>
               <Routes>
-                <Route path="/" element={<Navigate to="/dashboard" replace />} />
+                <Route path="/" element={<LandingPage />} />
                 <Route path="/login" element={<PublicOnlyRoute><Login /></PublicOnlyRoute>} />
                 <Route path="/sign-up" element={<PublicOnlyRoute><SignUp /></PublicOnlyRoute>} />
                 <Route path="/forgot-password" element={<PublicOnlyRoute><ForgotPassword /></PublicOnlyRoute>} />
+                <Route path="/reset-password" element={<ResetPassword />} />
 
                 <Route element={<ProtectedRoute><AppLayout /></ProtectedRoute>}>
                   <Route path="/dashboard" element={<Dashboard />} />
                   <Route path="/users" element={<RoleRoute allow={['admin']}><Users /></RoleRoute>} />
                   <Route
                                 path="/employees"
-                                element={<RoleRoute allow={['admin']}><Employees simulateLoadError={simulateLoadErrors} /></RoleRoute>} />
+                                element={<Employees simulateLoadError={simulateLoadErrors} />} />
                               
                   <Route
                                 path="/positions"
@@ -117,13 +120,13 @@ export function App({ simulateLoadErrors = false }: AppProps) {
                           </TasksProvider>
                         </ProjectsProvider>
                       </AttendanceProvider>
-                    </ActivityProvider>
-                </NotificationProvider>
-                </SettingsProvider>
-              </AuthProvider>
-            </EmployeesProvider>
-          </OrganizationProvider>
-        </UsersProvider>
+                    </NotificationProvider>
+                  </SettingsProvider>
+                </UsersProvider>
+              </OrganizationProvider>
+            </ActivityProvider>
+          </AuthProvider>
+        </EmployeesProvider>
       </BrowserRouter>
     </MotionConfig>);
 

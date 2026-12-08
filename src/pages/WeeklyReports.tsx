@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { ClipboardListIcon, SearchIcon } from 'lucide-react';
 import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
+import { Alert } from '../components/ui/Alert';
 import { EmptyState } from '../components/ui/EmptyState';
 import { PageHeader } from '../components/ui/PageHeader';
 import { fieldClass } from '../components/ui/Input';
@@ -14,13 +15,14 @@ import { getTaskReportPeriods, isPeriodElapsed, reportPeriodLabel } from '../uti
 const statuses: Array<'all' | ProgressReportStatus> = ['all', 'submitted', 'needs_revision', 'reviewed'];
 
 export function WeeklyReports() {
-  const { reports, reviewReport } = useProgressReports();
+  const { reports, reviewReport, loading, error } = useProgressReports();
   const { tasks } = useTasks();
   const { employees } = useEmployees();
   const [status, setStatus] = useState<'all' | ProgressReportStatus>('all');
   const [query, setQuery] = useState('');
   const [feedbackDrafts, setFeedbackDrafts] = useState<Record<string, string>>({});
   const [message, setMessage] = useState<string | null>(null);
+  const [savingReportId, setSavingReportId] = useState<string | null>(null);
 
   const missingPeriods = useMemo(() => tasks.flatMap((task) => {
     const employee = employees.find((item) => item.id === task.assignedEmployeeId);
@@ -36,15 +38,25 @@ export function WeeklyReports() {
     return matchesStatus && text.includes(query.trim().toLowerCase());
   }).sort((a, b) => b.periodStart.localeCompare(a.periodStart));
 
-  const decide = (reportId: string, action: 'reviewed' | 'revision_requested') => {
-    const ok = reviewReport(reportId, action, feedbackDrafts[reportId] ?? '');
+  const decide = async (reportId: string, action: 'reviewed' | 'revision_requested') => {
+    setSavingReportId(reportId);
+    setMessage(null);
+    try {
+    const ok = await reviewReport(reportId, action, feedbackDrafts[reportId] ?? '');
     setMessage(ok ? (action === 'reviewed' ? 'Report marked as reviewed.' : 'Revision requested.') : 'A feedback note is required when requesting a revision.');
     if (ok) setFeedbackDrafts((current) => ({ ...current, [reportId]: '' }));
+    } catch (failure) {
+      setMessage(failure instanceof Error ? failure.message : 'Unable to save the report review to Supabase.');
+    } finally {
+      setSavingReportId(null);
+    }
   };
 
   return (
     <div className="space-y-6">
       <PageHeader title="Weekly Report Review" description="Review employee progress snapshots and follow up on missing periods." />
+      {error && <Alert tone="danger" title="Unable to sync weekly reports">{error}</Alert>}
+      {loading && <p role="status" className="text-sm text-muted">Loading reports from Supabase…</p>}
       <Card className="p-5">
         <div className="flex flex-wrap items-center gap-x-8 gap-y-3">
           <div><p className="text-sm text-muted">Submitted reports</p><p className="mt-1 text-2xl font-semibold tabular-nums text-ink">{reports.length}</p></div>
@@ -115,8 +127,8 @@ export function WeeklyReports() {
                   <textarea className="mt-1.5 min-h-20 w-full rounded-lg border border-line bg-surface px-3 py-2 text-sm font-normal focus:border-primary focus:outline-none focus:ring-2 focus:ring-primary/20" value={feedbackDrafts[report.id] ?? ''} onChange={(event) => setFeedbackDrafts((current) => ({ ...current, [report.id]: event.target.value }))} placeholder="Add feedback or explain requested changes." />
                 </label>
                 <div className="flex gap-2">
-                  <Button variant="secondary" onClick={() => decide(report.id, 'revision_requested')}>Request revision</Button>
-                  <Button onClick={() => decide(report.id, 'reviewed')}>Mark reviewed</Button>
+                  <Button variant="secondary" loading={savingReportId === report.id} disabled={Boolean(savingReportId)} onClick={() => void decide(report.id, 'revision_requested')}>Request revision</Button>
+                  <Button loading={savingReportId === report.id} disabled={Boolean(savingReportId)} onClick={() => void decide(report.id, 'reviewed')}>Mark reviewed</Button>
                 </div>
               </div>}
             </Card>

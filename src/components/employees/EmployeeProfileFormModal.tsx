@@ -60,7 +60,7 @@ export function EmployeeProfileFormModal(props: EmployeeProfileFormModalProps) {
     event.target.value = '';
   };
 
-  const positionOptions = assignablePositions(props.positions, editing?.employee.positionId);
+  const positionOptions = assignablePositions(props.positions, editing?.employee.positionId ?? undefined);
   const withInactiveTag = (r: {name: string;status: string;}) => r.status === 'inactive' ? `${r.name} (Inactive)` : r.name;
   const previewName = `${values.firstName} ${values.lastName}`.trim() || 'New Employee';
 

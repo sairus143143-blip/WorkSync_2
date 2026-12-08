@@ -119,17 +119,25 @@ export function ProjectDetails({ simulateLoadError = false }: ProjectDetailsProp
   const days = daysUntil(project.deadline);
   const summary = memberSummary(members, employees, project.id);
 
-  const submitMembers = (ids: string[]) => {
-    addMembers(project.id, ids);
-    setAddOpen(false);
-    toast({ title: 'Project members added successfully.' });
+  const submitMembers = async (ids: string[]) => {
+    try {
+      await addMembers(project.id, ids);
+      setAddOpen(false);
+      toast({ title: 'Project members added successfully.' });
+    } catch (failure) {
+      toast({ tone: 'error', title: failure instanceof Error ? failure.message : 'Unable to add project members.' });
+    }
   };
 
-  const confirmRemove = () => {
+  const confirmRemove = async () => {
     if (!removing) return;
-    removeMember(removing.member.id);
-    setRemoving(null);
-    toast({ title: 'Employee removed from project.', description: removing.name });
+    try {
+      await removeMember(removing.member.id);
+      setRemoving(null);
+      toast({ title: 'Employee removed from project.', description: removing.name });
+    } catch (failure) {
+      toast({ tone: 'error', title: failure instanceof Error ? failure.message : 'Unable to remove project member.' });
+    }
   };
 
   return (

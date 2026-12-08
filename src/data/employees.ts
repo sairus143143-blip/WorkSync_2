@@ -1,7 +1,22 @@
-import type { Employee } from '../types/employees';
+import type { EmploymentStatus } from '../types/employees';
 
-/** Centralized mock workforce records. Each links to a user account via userId, and to the org structure via IDs. */
-export const employees: Employee[] = [
+interface LegacyEmployeeFixture {
+  id: string;
+  userId: string;
+  employeeNumber: string;
+  firstName: string;
+  middleName: string;
+  lastName: string;
+  phone: string;
+  address: string;
+  positionId: string;
+  dateHired: string;
+  employmentStatus: EmploymentStatus;
+  avatar: string | null;
+}
+
+/** Unused legacy records retained for historical local fixtures; employee features use Supabase. */
+export const employees: LegacyEmployeeFixture[] = [
 { id: 'EMP-001', userId: 'USR-002', employeeNumber: 'EMP-2026-001', firstName: 'Juan', middleName: 'Santiago', lastName: 'Dela Cruz', phone: '09171234567', address: 'Butuan City, Agusan del Norte', positionId: 'POS-IT-001', dateHired: '2026-01-15', employmentStatus: 'active', avatar: null },
 { id: 'EMP-002', userId: 'USR-003', employeeNumber: 'EMP-2026-002', firstName: 'Maria', middleName: 'Lopez', lastName: 'Santos', phone: '09182345678', address: 'Cagayan de Oro City', positionId: 'POS-HR-001', dateHired: '2026-02-10', employmentStatus: 'active', avatar: null },
 { id: 'EMP-003', userId: 'USR-004', employeeNumber: 'EMP-2026-003', firstName: 'Pedro', middleName: '', lastName: 'Garcia', phone: '09193456789', address: 'Davao City', positionId: 'POS-FIN-001', dateHired: '2026-03-05', employmentStatus: 'active', avatar: null },

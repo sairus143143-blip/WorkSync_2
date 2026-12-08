@@ -4,7 +4,7 @@ import type { User } from '../types/user';
 export const currentUser: User = {
   id: 'USR-001',
   name: 'Admin - General',
-  email: 'admin@worksync.test',
+  email: 'admin@gmail.com',
   role: 'admin',
   title: 'System Administrator'
 };

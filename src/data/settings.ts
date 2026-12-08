@@ -25,6 +25,16 @@ export const defaultSettings: WorkSyncSettings = {
   notifications: { task: true, project: true, attendance: true, system: true }
 };
 
+let activeSettings = defaultSettings;
+
+export function setActiveSettings(settings: WorkSyncSettings) {
+  activeSettings = settings;
+}
+
+export function getActiveSettings() {
+  return activeSettings;
+}
+
 const dateFormats = ['MMM d, yyyy', 'MM/dd/yyyy', 'dd/MM/yyyy', 'yyyy-MM-dd'];
 const priorities = ['low', 'medium', 'high', 'critical'];
 const taskStatuses = ['todo', 'in_progress', 'in_review', 'blocked'];

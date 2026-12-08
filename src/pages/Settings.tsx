@@ -12,15 +12,17 @@ import { Button } from '../components/ui/Button';
 import { Alert } from '../components/ui/Alert';
 import { ConfirmDialog, type ConfirmRequest } from '../components/ui/ConfirmDialog';
 import { cn } from '../utils/cn';
+import { useAuth } from '../contexts/AuthContext';
 
-type Section = 'general' | 'appearance' | 'format' | 'attendance' | 'workflow' | 'notifications';
+type Section = 'general' | 'appearance' | 'format' | 'attendance' | 'workflow' | 'notifications' | 'security';
 const sections: Array<{ id: Section; label: string; note: string }> = [
   { id: 'general', label: 'General', note: 'System identity and organization profile' },
   { id: 'appearance', label: 'Appearance', note: 'Brand and display preferences' },
   { id: 'format', label: 'Date & time', note: 'Shared display formats' },
   { id: 'attendance', label: 'Attendance', note: 'Configured schedule preferences' },
   { id: 'workflow', label: 'Tasks & projects', note: 'Defaults for newly created work' },
-  { id: 'notifications', label: 'Notifications', note: 'Global in-app categories' }
+  { id: 'notifications', label: 'Notifications', note: 'Global in-app categories' },
+  { id: 'security', label: 'Security', note: 'Administrator password' }
 ];
 const taskPriorities = [{ value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' }, { value: 'critical', label: 'Critical' }];
 const taskStatuses = [{ value: 'todo', label: 'To Do' }, { value: 'in_progress', label: 'In Progress' }, { value: 'in_review', label: 'In Review' }, { value: 'blocked', label: 'Blocked' }];
@@ -28,12 +30,18 @@ const projectStatuses = [{ value: 'planning', label: 'Planning' }, { value: 'act
 
 export function Settings() {
   const { settings, saveSettings, resetSettings } = useSettings();
+  const { user, updatePassword } = useAuth();
   const { toast } = useToast();
   const [draft, setDraft] = useState(settings);
   const [section, setSection] = useState<Section>('general');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [confirmReset, setConfirmReset] = useState<ConfirmRequest | null>(null);
   const [notice, setNotice] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [passwordError, setPasswordError] = useState('');
+  const [passwordNotice, setPasswordNotice] = useState('');
+  const [passwordSaving, setPasswordSaving] = useState(false);
   const dirty = JSON.stringify(draft) !== JSON.stringify(settings);
   useEffect(() => setDraft(settings), [settings]);
   const set = <K extends keyof WorkSyncSettings>(key: K, value: WorkSyncSettings[K]) => setDraft((current) => ({ ...current, [key]: value }));
@@ -52,23 +60,61 @@ export function Settings() {
     setErrors(next);
     return Object.keys(next).length === 0;
   };
-  const save = () => {
+  const save = async () => {
     setNotice('');
     if (!validate()) { setNotice('Fix the highlighted settings before saving.'); return; }
-    if (saveSettings({ ...draft, systemName: draft.systemName.trim(), tagline: draft.tagline.trim(), organizationName: draft.organizationName.trim(), organizationEmail: draft.organizationEmail.trim() })) {
+    try {
+      await saveSettings({ ...draft, systemName: draft.systemName.trim(), tagline: draft.tagline.trim(), organizationName: draft.organizationName.trim(), organizationEmail: draft.organizationEmail.trim() });
       setErrors({}); setNotice('Settings saved.'); toast({ title: 'Settings saved', description: 'Your WorkSync preferences are now active.' });
-    } else setNotice('Settings could not be saved in this browser. Check storage permissions and try again.');
+    } catch (failure) {
+      setNotice(failure instanceof Error ? failure.message : 'Settings could not be saved to Supabase.');
+    }
   };
   const cancel = () => { setDraft(settings); setErrors({}); setNotice('Unsaved changes discarded.'); };
-  const reset = () => {
-    if (resetSettings()) { setDraft(defaultSettings); setErrors({}); setNotice('Default settings restored.'); toast({ title: 'Settings reset', description: 'Defaults were restored. Other WorkSync data was not changed.' }); }
-    else setNotice('Settings could not be reset in this browser.');
-    setConfirmReset(null);
+  const reset = async () => {
+    try {
+      await resetSettings();
+      setDraft(defaultSettings); setErrors({}); setNotice('Default settings restored.'); toast({ title: 'Settings reset', description: 'Defaults were restored. Other WorkSync data was not changed.' });
+    } catch (failure) {
+      setNotice(failure instanceof Error ? failure.message : 'Settings could not be reset in Supabase.');
+    } finally {
+      setConfirmReset(null);
+    }
+  };
+  const changePassword = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setPasswordError('');
+    setPasswordNotice('');
+    if (user?.role !== 'admin') {
+      setPasswordError('Only the signed-in administrator can change this password.');
+      return;
+    }
+    if (newPassword.length < 8) {
+      setPasswordError('Password must be at least 8 characters.');
+      return;
+    }
+    if (newPassword !== confirmPassword) {
+      setPasswordError('Passwords do not match.');
+      return;
+    }
+
+    setPasswordSaving(true);
+    try {
+      await updatePassword(newPassword);
+      setNewPassword('');
+      setConfirmPassword('');
+      setPasswordNotice('Administrator password updated.');
+      toast({ title: 'Password updated', description: 'Your administrator password was changed in Supabase Auth.' });
+    } catch (failure) {
+      setPasswordError(failure instanceof Error ? failure.message : 'Unable to update the administrator password.');
+    } finally {
+      setPasswordSaving(false);
+    }
   };
   const error = (key: string) => errors[key];
 
   return <div className="space-y-6">
-    <PageHeader title="System Settings" description="Configure WorkSync defaults for this browser prototype." actions={<><Button variant="secondary" onClick={cancel} disabled={!dirty} leftIcon={<RotateCcwIcon className="h-4 w-4" />}>Cancel</Button><Button onClick={save} disabled={!dirty} leftIcon={<SaveIcon className="h-4 w-4" />}>Save changes</Button></>} />
+    <PageHeader title="System Settings" description="Configure shared WorkSync defaults stored in Supabase." actions={<><Button variant="secondary" onClick={cancel} disabled={!dirty} leftIcon={<RotateCcwIcon className="h-4 w-4" />}>Cancel</Button><Button onClick={save} disabled={!dirty} leftIcon={<SaveIcon className="h-4 w-4" />}>Save changes</Button></>} />
     {notice && <Alert tone={notice.includes('Fix') || notice.includes('could not') ? 'danger' : 'success'} title={notice} />}
     {dirty && <div role="status" className="rounded-lg border border-warning/20 bg-warning/5 px-4 py-2 text-sm text-warning">You have unsaved changes.</div>}
     <div className="grid gap-5 lg:grid-cols-[240px_minmax(0,1fr)]">
@@ -80,7 +126,8 @@ export function Settings() {
         {section === 'attendance' && <Card title="Attendance configuration" description="These settings document the preferred schedule for this prototype."><div className="grid gap-4 sm:grid-cols-2"><Input label="Expected work start" type="time" value={draft.expectedStart} onChange={(e) => set('expectedStart', e.target.value)} /><Input label="Expected work end" type="time" value={draft.expectedEnd} onChange={(e) => set('expectedEnd', e.target.value)} error={error('expectedEnd')} /><Input label="Late threshold (minutes)" type="number" min={0} max={180} value={draft.lateThresholdMinutes} onChange={(e) => set('lateThresholdMinutes', Number(e.target.value))} error={error('lateThresholdMinutes')} /><Input label="Standard hours per day" type="number" min={1} max={16} step={0.5} value={draft.workingHoursPerDay} onChange={(e) => set('workingHoursPerDay', Number(e.target.value))} error={error('workingHoursPerDay')} /></div><p className="mt-4 rounded-lg bg-bg p-3 text-xs leading-relaxed text-muted">Current attendance calculations use the seeded 8:00 AM–5:00 PM schedule. These preferences do not recalculate or alter existing attendance records.</p></Card>}
         {section === 'workflow' && <Card title="Task and project defaults" description="Defaults apply only when creating new records."><div className="grid gap-4 sm:grid-cols-2"><Select label="Default task priority" value={draft.defaultTaskPriority} onChange={(e) => set('defaultTaskPriority', e.target.value as WorkSyncSettings['defaultTaskPriority'])} options={taskPriorities} /><Select label="Default task status" value={draft.defaultTaskStatus} onChange={(e) => set('defaultTaskStatus', e.target.value as WorkSyncSettings['defaultTaskStatus'])} options={taskStatuses} /><Select label="Default project status" value={draft.defaultProjectStatus} onChange={(e) => set('defaultProjectStatus', e.target.value as WorkSyncSettings['defaultProjectStatus'])} options={projectStatuses} /><Input label="Task due reminder (days before)" type="number" min={0} max={30} value={draft.taskDueReminderDays} onChange={(e) => set('taskDueReminderDays', Number(e.target.value))} error={error('taskDueReminderDays')} /><Input label="Project deadline reminder (days before)" type="number" min={0} max={30} value={draft.projectDeadlineReminderDays} onChange={(e) => set('projectDeadlineReminderDays', Number(e.target.value))} error={error('projectDeadlineReminderDays')} /></div><p className="mt-4 text-xs text-muted">Reminder intervals are stored as configuration; automatic deadline notices are not generated by the current mock app.</p></Card>}
         {section === 'notifications' && <Card title="In-app notification preferences" description="Global preferences apply to notification creation and display for all accounts in this browser."><div className="divide-y divide-line">{([['task', 'Task updates', 'Assignments, changes, and due reminders'], ['project', 'Project updates', 'Project status and deadline reminders'], ['attendance', 'Attendance', 'Attendance reminders and status updates'], ['system', 'System notices', 'General WorkSync information']] as const).map(([key, title, description]) => <label key={key} className="flex cursor-pointer items-start justify-between gap-4 py-4"><span><span className="block text-sm font-medium text-ink">{title}</span><span className="mt-0.5 block text-xs text-muted">{description}</span></span><input type="checkbox" checked={draft.notifications[key]} onChange={(e) => setNotification(key, e.target.checked)} aria-label={`Enable ${title}`} className="mt-0.5 h-4 w-4 accent-[#181B99]" /></label>)}</div></Card>}
-        <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-muted">Settings are saved in this browser only. No account secrets are stored.</p><Button variant="ghost" onClick={() => setConfirmReset({ title: 'Reset WorkSync settings?', message: 'This restores default preferences without changing employees, attendance, projects, tasks, or notification records.', confirmLabel: 'Reset settings' })} leftIcon={<RotateCcwIcon className="h-4 w-4" />}>Reset to defaults</Button></div>
+        {section === 'security' && <Card title="Administrator password" description="Change the password for the currently signed-in administrator account. This updates Supabase Auth and does not change other accounts."><form onSubmit={(event) => void changePassword(event)} className="max-w-xl space-y-4">{passwordError && <Alert tone="danger" title="Password not changed">{passwordError}</Alert>}{passwordNotice && <Alert tone="success" title={passwordNotice} />}<Input label="New password" type="password" autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} minLength={8} required hint="Use at least 8 characters." /><Input label="Confirm new password" type="password" autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} minLength={8} required /><Button type="submit" loading={passwordSaving}>Change password</Button></form></Card>}
+        <div className="flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-muted">Settings are saved to the shared Supabase project. No account secrets are stored.</p><Button variant="ghost" onClick={() => setConfirmReset({ title: 'Reset WorkSync settings?', message: 'This restores default preferences without changing employees, attendance, projects, tasks, or notification records.', confirmLabel: 'Reset settings' })} leftIcon={<RotateCcwIcon className="h-4 w-4" />}>Reset to defaults</Button></div>
       </div>
     </div>
     <ConfirmDialog request={confirmReset} onConfirm={reset} onClose={() => setConfirmReset(null)} />

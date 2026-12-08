@@ -1,5 +1,5 @@
 import React from 'react';
-import { EyeIcon, PencilIcon, UserCheckIcon, UserXIcon } from 'lucide-react';
+import { EyeIcon, UserCheckIcon, UserXIcon } from 'lucide-react';
 import type { SystemUser, UserSort } from '../../types/users';
 import { cn } from '../../utils/cn';
 import { displayName, formatCreatedDate, formatLastActivity, isSystemAdmin } from '../../utils/users';
@@ -15,7 +15,6 @@ interface UserTableProps {
   sort: UserSort;
   onSort: (key: string) => void;
   onView: (user: SystemUser) => void;
-  onEdit: (user: SystemUser) => void;
   onToggleStatus: (user: SystemUser) => void;
 }
 
@@ -27,7 +26,7 @@ function ActionButton({ label, onClick, children }: {label: string;onClick: () =
 
 }
 
-export function UserTable({ users, sort, onSort, onView, onEdit, onToggleStatus }: UserTableProps) {
+export function UserTable({ users, sort, onSort, onView, onToggleStatus }: UserTableProps) {
   const columns: TableColumn<SystemUser>[] = [
   {
     key: 'user',
@@ -99,9 +98,6 @@ export function UserTable({ users, sort, onSort, onView, onEdit, onToggleStatus 
         <div className="flex items-center justify-end gap-0.5">
             <ActionButton label={`View ${name}`} onClick={() => onView(u)}>
               <EyeIcon className="h-4 w-4" />
-            </ActionButton>
-            <ActionButton label={`Edit ${name}`} onClick={() => onEdit(u)}>
-              <PencilIcon className="h-4 w-4" />
             </ActionButton>
             <ActionButton label={active ? `Deactivate ${name}` : `Activate ${name}`} onClick={() => onToggleStatus(u)}>
               {active ? <UserXIcon className="h-4 w-4 text-danger" /> : <UserCheckIcon className="h-4 w-4 text-success" />}

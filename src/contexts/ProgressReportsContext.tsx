@@ -1,7 +1,9 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type { TaskStatus } from '../types/tasks';
 import type { ProgressReport, ProgressReportReviewEvent, ProgressReportVersion, ProgressReviewAction } from '../types/progressReports';
 import { employeeFullName } from '../utils/employees';
 import { getTaskReportPeriods, isPeriodElapsed } from '../utils/progressReports';
+import { supabase } from '../lib/supabase';
 import { useAuth } from './AuthContext';
 import { useEmployees } from './EmployeesContext';
 import { useTasks } from './TasksContext';
@@ -9,26 +11,73 @@ import { useNotifications } from './NotificationContext';
 
 interface ProgressReportsContextValue {
   reports: ProgressReport[];
-  submitReport: (taskId: string, periodStart: string, summary: string) => string | null;
-  reviewReport: (reportId: string, action: ProgressReviewAction, feedback: string) => boolean;
+  loading: boolean;
+  error: string | null;
+  refresh: () => Promise<void>;
+  submitReport: (taskId: string, periodStart: string, summary: string) => Promise<string | null>;
+  reviewReport: (reportId: string, action: ProgressReviewAction, feedback: string) => Promise<boolean>;
 }
 
-const STORAGE_KEY = 'worksync.progressReports.v1';
+interface ReportRow {
+  id: string;
+  task_id: string;
+  task_code: string;
+  task_title: string;
+  employee_id: string;
+  employee_name: string;
+  period_start: string;
+  period_end: string;
+  status: ProgressReport['status'];
+}
+interface VersionRow {
+  id: string;
+  report_id: string;
+  summary: string;
+  progress: number;
+  task_status: TaskStatus;
+  submitted_at: string;
+}
+interface ReviewRow {
+  id: string;
+  report_id: string;
+  version_id: string;
+  action: ProgressReviewAction;
+  feedback: string;
+  reviewer_user_id: string;
+  reviewer_name: string;
+  created_at: string;
+}
+
 const ProgressReportsContext = createContext<ProgressReportsContextValue | null>(null);
 
-function readReports(): ProgressReport[] {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (!stored) return [];
-    const parsed: unknown = JSON.parse(stored);
-    return Array.isArray(parsed) ? parsed as ProgressReport[] : [];
-  } catch {
-    return [];
-  }
-}
-
-function nextId(prefix: string, values: Array<{ id: string }>): string {
-  return `${prefix}-${String(values.length + 1).padStart(4, '0')}`;
+function mapReports(reports: ReportRow[], versions: VersionRow[], reviews: ReviewRow[]): ProgressReport[] {
+  return reports.map((report) => ({
+    id: report.id,
+    taskId: report.task_id,
+    taskCode: report.task_code,
+    taskTitle: report.task_title,
+    employeeId: report.employee_id,
+    employeeName: report.employee_name,
+    periodStart: report.period_start,
+    periodEnd: report.period_end,
+    status: report.status,
+    versions: versions.filter((version) => version.report_id === report.id).map((version): ProgressReportVersion => ({
+      id: version.id,
+      summary: version.summary,
+      progress: version.progress,
+      taskStatus: version.task_status,
+      submittedAt: version.submitted_at
+    })),
+    reviewEvents: reviews.filter((review) => review.report_id === report.id).map((review): ProgressReportReviewEvent => ({
+      id: review.id,
+      versionId: review.version_id,
+      action: review.action,
+      feedback: review.feedback,
+      reviewerUserId: review.reviewer_user_id,
+      reviewerName: review.reviewer_name,
+      createdAt: review.created_at
+    }))
+  }));
 }
 
 export function ProgressReportsProvider({ children }: { children: React.ReactNode }) {
@@ -36,17 +85,66 @@ export function ProgressReportsProvider({ children }: { children: React.ReactNod
   const { employees } = useEmployees();
   const { tasks } = useTasks();
   const { addNotification } = useNotifications();
-  const [reports, setReports] = useState<ProgressReport[]>(readReports);
+  const [reports, setReports] = useState<ProgressReport[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const requestId = useRef(0);
+
+  const refresh = useCallback(async () => {
+    const request = ++requestId.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!sessionData.session) {
+        setReports([]);
+        return;
+      }
+      const [reportResult, versionResult, reviewResult] = await Promise.all([
+        supabase.from('weekly_reports').select('*').order('period_start', { ascending: false }),
+        supabase.from('weekly_report_versions').select('*').order('submitted_at'),
+        supabase.from('weekly_report_reviews').select('*').order('created_at')
+      ]);
+      if (reportResult.error) throw reportResult.error;
+      if (versionResult.error) throw versionResult.error;
+      if (reviewResult.error) throw reviewResult.error;
+      if (request === requestId.current) {
+        setReports(mapReports(
+          (reportResult.data ?? []) as ReportRow[],
+          (versionResult.data ?? []) as VersionRow[],
+          (reviewResult.data ?? []) as ReviewRow[]
+        ));
+      }
+    } catch (failure) {
+      if (request === requestId.current) {
+        setError(failure instanceof Error ? failure.message : 'Unable to load weekly reports from Supabase.');
+        setReports([]);
+      }
+    } finally {
+      if (request === requestId.current) setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(reports));
-    } catch {
-      // Storage may be unavailable in a sandboxed preview.
-    }
-  }, [reports]);
+    let active = true;
+    let timer: number | undefined;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(() => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => { if (active) void refresh(); }, 0);
+    });
+    const onFocus = () => { if (active) void refresh(); };
+    window.addEventListener('focus', onFocus);
+    void refresh();
+    return () => {
+      active = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+      window.removeEventListener('focus', onFocus);
+      subscription.unsubscribe();
+    };
+  }, [refresh]);
 
-  const submitReport = useCallback((taskId: string, periodStart: string, summary: string): string | null => {
+  const submitReport = useCallback(async (taskId: string, periodStart: string, summary: string): Promise<string | null> => {
     if (user?.role !== 'employee' || summary.trim().length < 10) return null;
     const employee = employees.find((item) => item.userId === user.id);
     const task = tasks.find((item) => item.id === taskId);
@@ -54,67 +152,61 @@ export function ProgressReportsProvider({ children }: { children: React.ReactNod
     const period = getTaskReportPeriods(task).find((item) => item.startDate === periodStart);
     if (!period || !isPeriodElapsed(period)) return null;
 
-    const existing = reports.find((report) =>
-      report.taskId === taskId && report.employeeId === employee.id && report.periodStart === periodStart
-    );
-    if (existing && existing.status !== 'needs_revision') return null;
-
-    const version: ProgressReportVersion = {
-      id: nextId('VER', reports.flatMap((report) => report.versions)),
-      summary: summary.trim(),
-      progress: task.progress,
-      taskStatus: task.status,
-      submittedAt: new Date().toISOString()
-    };
-    if (existing) {
-      setReports((current) => current.map((report) => report.id === existing.id
-        ? { ...report, status: 'submitted', versions: [...report.versions, version] }
-        : report));
-      addNotification({ title: 'Weekly report resubmitted', message: `${employee.firstName} ${employee.lastName} resubmitted ${task.taskCode} for ${period.startDate}.`, type: 'system', recipientId: 'admin', relatedEntityId: existing.id, destination: '/weekly-reports' });
-      return existing.id;
+    setError(null);
+    const { data: reportId, error: submitError } = await supabase.rpc('submit_weekly_report', {
+      p_task_id: task.id,
+      p_period_start: period.startDate,
+      p_period_end: period.endDate,
+      p_summary: summary.trim()
+    });
+    if (submitError) {
+      setError(submitError.message);
+      throw submitError;
     }
+    await refresh();
+    await addNotification({
+      title: 'Weekly report submitted',
+      message: `${employeeFullName(employee)} submitted ${task.taskCode} for ${period.startDate}.`,
+      type: 'system',
+      recipientId: 'admin',
+      relatedEntityId: String(reportId),
+      destination: '/weekly-reports'
+    });
+    return String(reportId);
+  }, [addNotification, employees, refresh, tasks, user]);
 
-    const report: ProgressReport = {
-      id: nextId('RPT', reports),
-      taskId: task.id,
-      taskCode: task.taskCode,
-      taskTitle: task.title,
-      employeeId: employee.id,
-      employeeName: employeeFullName(employee),
-      periodStart: period.startDate,
-      periodEnd: period.endDate,
-      status: 'submitted',
-      versions: [version],
-      reviewEvents: []
-    };
-    setReports((current) => [...current, report]);
-    addNotification({ title: 'Weekly report submitted', message: `${employee.firstName} ${employee.lastName} submitted ${task.taskCode} for ${period.startDate}.`, type: 'system', recipientId: 'admin', relatedEntityId: report.id, destination: '/weekly-reports' });
-    return report.id;
-  }, [addNotification, employees, reports, tasks, user]);
-
-  const reviewReport = useCallback((reportId: string, action: ProgressReviewAction, feedback: string): boolean => {
+  const reviewReport = useCallback(async (reportId: string, action: ProgressReviewAction, feedback: string): Promise<boolean> => {
     if (user?.role !== 'admin') return false;
     const report = reports.find((item) => item.id === reportId);
-    const latestVersion = report?.versions[report.versions.length - 1];
-    if (!report || !latestVersion || action === 'revision_requested' && !feedback.trim()) return false;
-    const event: ProgressReportReviewEvent = {
-      id: `REV-${String(report.reviewEvents.length + 1).padStart(4, '0')}`,
-      versionId: latestVersion.id,
-      action,
-      feedback: feedback.trim(),
-      reviewerUserId: user.id,
-      reviewerName: user.name,
-      createdAt: new Date().toISOString()
-    };
-    setReports((current) => current.map((item) => item.id === reportId
-      ? { ...item, status: action === 'reviewed' ? 'reviewed' : 'needs_revision', reviewEvents: [...item.reviewEvents, event] }
-      : item));
-    const employee = employees.find((item) => item.id === report.employeeId);
-    if (employee?.userId) addNotification({ title: action === 'reviewed' ? 'Weekly report reviewed' : 'Revision requested', message: `Your report for ${report.taskCode} (${report.periodStart}) was ${action === 'reviewed' ? 'reviewed' : 'returned for revision'}.${feedback.trim() ? ` ${feedback.trim()}` : ''}`, type: 'system', recipientId: employee.userId, relatedEntityId: report.id, destination: '/my-reports' });
-    return true;
-  }, [addNotification, employees, reports, user]);
+    if (!report || report.status === 'reviewed' || action === 'revision_requested' && !feedback.trim()) return false;
 
-  const value = useMemo(() => ({ reports, submitReport, reviewReport }), [reports, submitReport, reviewReport]);
+    setError(null);
+    const { error: reviewError } = await supabase.rpc('review_weekly_report', {
+      p_report_id: reportId,
+      p_action: action,
+      p_feedback: feedback.trim()
+    });
+    if (reviewError) {
+      setError(reviewError.message);
+      throw reviewError;
+    }
+    await refresh();
+    const employee = employees.find((item) => item.id === report.employeeId);
+    if (employee?.userId) {
+      await addNotification({
+        title: action === 'reviewed' ? 'Weekly report reviewed' : 'Revision requested',
+        message: `Your report for ${report.taskCode} (${report.periodStart}) was ${action === 'reviewed' ? 'reviewed' : 'returned for revision'}.${feedback.trim() ? ` ${feedback.trim()}` : ''}`,
+        type: 'system',
+        recipientId: employee.userId,
+        relatedEntityId: report.id,
+        destination: '/my-reports'
+      });
+    }
+    return true;
+  }, [addNotification, employees, refresh, reports, user]);
+
+  const value = useMemo(() => ({ reports, loading, error, refresh, submitReport, reviewReport }),
+    [reports, loading, error, refresh, submitReport, reviewReport]);
   return <ProgressReportsContext.Provider value={value}>{children}</ProgressReportsContext.Provider>;
 }
 

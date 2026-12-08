@@ -1,72 +1,80 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { users as seedUsers } from '../data/users';
-import type { AccountStatus, EmployeeAccountInput, SystemUser } from '../types/users';
-import { applyEmployeeUpdate, canModifyUser, createEmployeeAccount } from '../utils/users';
+import type { AccountStatus, SystemUser } from '../types/users';
+import { supabase } from '../lib/supabase';
+import { useAuth } from './AuthContext';
 
 interface UsersContextValue {
   users: SystemUser[];
-  createEmployee: (input: EmployeeAccountInput) => SystemUser;
-  updateEmployee: (id: string, input: EmployeeAccountInput) => void;
-  setEmployeeStatus: (id: string, status: AccountStatus) => void;
+  loading: boolean;
+  error: string | null;
+  refresh: () => Promise<void>;
+  setEmployeeStatus: (id: string, status: AccountStatus) => Promise<void>;
+}
+
+interface UserDirectoryResponse {
+  users: SystemUser[];
 }
 
 const UsersContext = createContext<UsersContextValue | null>(null);
-const STORAGE_KEY = 'worksync.users.v1';
 
-function readUsers(): SystemUser[] {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (!stored) return seedUsers;
-    const parsed: unknown = JSON.parse(stored);
-    if (!Array.isArray(parsed) || !parsed.some((user) => user?.id === 'USR-001' && user?.role === 'admin')) return seedUsers;
-    return parsed.map((record) => {
-      if (!record || typeof record !== 'object') return record;
-      return Object.fromEntries(
-        Object.entries(record).filter(([field]) => field !== 'departmentId' && field !== 'departmentName')
-      ) as unknown as SystemUser;
-    });
-  } catch {
-    return seedUsers;
-  }
-}
+export function UsersProvider({ children }: { children: React.ReactNode }) {
+  const { user } = useAuth();
+  const [users, setUsers] = useState<SystemUser[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
-/**
- * Mock user store. Every mutation goes through the role rules in utils/users.ts,
- * so the single admin account can never be duplicated, demoted or deactivated.
- */
-export function UsersProvider({ children }: {children: React.ReactNode;}) {
-  const [list, setList] = useState<SystemUser[]>(readUsers);
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    if (!user) {
+      setUsers([]);
+      setLoading(false);
+      return;
+    }
+
+    if (user.role !== 'admin') {
+      setUsers([]);
+      setLoading(false);
+      return;
+    }
+
+    try {
+      const { data, error: requestError } = await supabase.functions.invoke<UserDirectoryResponse>(
+        'admin-user-directory',
+        { body: { action: 'list' } }
+      );
+      if (requestError) throw requestError;
+      if (!data || !Array.isArray(data.users)) throw new Error('The user directory response was invalid.');
+      setUsers(data.users);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Unable to load user accounts from Supabase.');
+      setUsers([]);
+    } finally {
+      setLoading(false);
+    }
+  }, [user]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
-    } catch {
-      // Storage may be unavailable in a sandboxed preview.
+    void refresh();
+    const onFocus = () => { void refresh(); };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [refresh]);
+
+  const setEmployeeStatus = useCallback(async (id: string, status: AccountStatus) => {
+    if (user?.role !== 'admin') throw new Error('Administrator access required.');
+    const { error: updateError } = await supabase.functions.invoke('admin-user-directory', {
+      body: { action: 'set-status', userId: id, status }
+    });
+    if (updateError) {
+      setError(updateError.message);
+      throw updateError;
     }
-  }, [list]);
+    await refresh();
+  }, [refresh, user]);
 
-  const createEmployee = useCallback(
-    (input: EmployeeAccountInput) => {
-      const account = createEmployeeAccount(list, input);
-      setList((current) => [...current, account]);
-      return account;
-    },
-    [list]
-  );
-
-  const updateEmployee = useCallback((id: string, input: EmployeeAccountInput) => {
-    setList((current) => current.map((u) => u.id === id ? applyEmployeeUpdate(u, input) : u));
-  }, []);
-
-  const setEmployeeStatus = useCallback((id: string, status: AccountStatus) => {
-    setList((current) => current.map((u) => u.id === id && canModifyUser(u) ? { ...u, status } : u));
-  }, []);
-
-  const value = useMemo(
-    () => ({ users: list, createEmployee, updateEmployee, setEmployeeStatus }),
-    [list, createEmployee, updateEmployee, setEmployeeStatus]
-  );
-
+  const value = useMemo(() => ({ users, loading, error, refresh, setEmployeeStatus }),
+    [users, loading, error, refresh, setEmployeeStatus]);
   return <UsersContext.Provider value={value}>{children}</UsersContext.Provider>;
 }
 

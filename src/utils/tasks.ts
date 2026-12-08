@@ -177,7 +177,7 @@ export function buildTaskRow(
     task,
     project,
     employee,
-    position: findPosition(positions, employee.positionId),
+    position: employee.positionId ? findPosition(positions, employee.positionId) : undefined,
     employeeName: employeeFullName(employee),
     overdue: isTaskOverdue(task, today),
     dueToday: isTaskDueToday(task, today),

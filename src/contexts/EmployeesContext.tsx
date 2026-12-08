@@ -1,124 +1,225 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
-import { employees as seedEmployees } from '../data/employees';
-import type { Employee, EmployeeFormValues, EmploymentStatus } from '../types/employees';
-import { nextEmployeeId } from '../utils/employees';
-import { useUsers } from './UsersContext';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import type { Session } from '@supabase/supabase-js';
+import type { Employee } from '../types/employees';
+import { supabase } from '../lib/supabase';
+
+export interface EmployeeUpdate {
+  fullName: string;
+  jobTitle: string | null;
+  team: string | null;
+}
+
+export interface EmployeeCreateInput extends EmployeeUpdate {
+  employeeId: string;
+  email: string | null;
+}
 
 interface EmployeesContextValue {
   employees: Employee[];
-  /** Creates an Employee-role user account AND the linked workforce record. */
-  createEmployee: (values: EmployeeFormValues) => Employee;
-  updateEmployee: (employeeId: string, values: EmployeeFormValues) => void;
-  setEmploymentStatus: (employeeId: string, status: EmploymentStatus) => void;
+  pendingRegistrationIds: string[];
+  loading: boolean;
+  error: string | null;
+  refresh: () => Promise<void>;
+  createEmployee: (values: EmployeeCreateInput) => Promise<Employee>;
+  updateEmployee: (employeeId: string, values: EmployeeUpdate) => Promise<void>;
+  issueInvitation: (employeeId: string) => Promise<string>;
+  recoverRegistration: (employeeId: string) => Promise<void>;
 }
 
 const EmployeesContext = createContext<EmployeesContextValue | null>(null);
-const STORAGE_KEY = 'worksync.employees.v1';
 
-function readEmployees(): Employee[] {
-  try {
-    const stored = localStorage.getItem(STORAGE_KEY);
-    if (!stored) return seedEmployees;
-    const parsed: unknown = JSON.parse(stored);
-    if (!Array.isArray(parsed)) return seedEmployees;
-    return parsed.map((record) => {
-      if (!record || typeof record !== 'object') return record;
-      return Object.fromEntries(
-        Object.entries(record).filter(([field]) => field !== 'departmentId' && field !== 'departmentName')
-      ) as unknown as Employee;
-    });
-  } catch {
-    return seedEmployees;
-  }
+interface EmployeeRow {
+  employee_id: string | number;
+  full_name: string;
+  job_title: string | null;
+  team: string | null;
 }
 
-function toRecordFields(values: EmployeeFormValues) {
+interface EmployeeAccountLink {
+  employee_id: string;
+  auth_user_id: string;
+}
+
+interface PendingRegistrationRow {
+  employee_id: string;
+}
+
+function mapEmployee(row: EmployeeRow, userId: string | null = null): Employee {
   return {
-    employeeNumber: values.employeeNumber.trim().toUpperCase(),
-    firstName: values.firstName.trim(),
-    middleName: values.middleName.trim(),
-    lastName: values.lastName.trim(),
-    phone: values.phone.trim(),
-    address: values.address.trim(),
-    positionId: values.positionId,
-    dateHired: values.dateHired,
-    employmentStatus: (values.employmentStatus || 'active') as EmploymentStatus,
-    avatar: values.avatar
+    id: String(row.employee_id),
+    userId,
+    fullName: row.full_name,
+    jobTitle: row.job_title,
+    team: row.team
   };
 }
 
-/**
- * Mock workforce store. Account changes go through UsersContext so the user record stays the
- * single source for email, role and account status. New accounts are always role "employee".
- */
-export function EmployeesProvider({ children }: {children: React.ReactNode;}) {
-  const { users, createEmployee: createUserAccount, updateEmployee: updateUserAccount, setEmployeeStatus } = useUsers();
-  const [list, setList] = useState<Employee[]>(readEmployees);
+export function EmployeesProvider({ children }: { children: React.ReactNode }) {
+  const [employees, setEmployees] = useState<Employee[]>([]);
+  const [pendingRegistrationIds, setPendingRegistrationIds] = useState<string[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const requestId = useRef(0);
+  const isMounted = useRef(false);
+
+  const loadForSession = useCallback(async (session: Session | null, currentRequestId: number) => {
+    if (!session) {
+      if (isMounted.current && requestId.current === currentRequestId) {
+        setEmployees([]);
+        setPendingRegistrationIds([]);
+        setError(null);
+        setLoading(false);
+      }
+      return;
+    }
+
+    try {
+      const { data: rows, error: directoryError } = await supabase
+        .from('employee_directory')
+        .select('employee_id, full_name, job_title, team')
+        .order('full_name');
+      if (directoryError) throw directoryError;
+
+      const { data: currentEmployeeId, error: linkError } = await supabase.rpc('current_employee_id');
+      if (linkError) throw linkError;
+
+      const isAdmin = session.user.app_metadata.role === 'admin';
+      let linkedUserIds = new Map<string, string>();
+      let nextPendingRegistrationIds: string[] = [];
+
+      if (isAdmin) {
+        const [
+          { data: links, error: linksError },
+          { data: pending, error: pendingError }
+        ] = await Promise.all([
+          supabase.rpc('admin_employee_account_links'),
+          supabase.rpc('admin_pending_employee_registrations')
+        ]);
+        if (linksError) throw linksError;
+        if (pendingError) throw pendingError;
+        linkedUserIds = new Map((links as EmployeeAccountLink[]).map((link) => [link.employee_id, link.auth_user_id]));
+        nextPendingRegistrationIds = (pending as PendingRegistrationRow[]).map((row) => row.employee_id);
+      } else if (currentEmployeeId) {
+        linkedUserIds.set(String(currentEmployeeId), session.user.id);
+      }
+
+      if (!isMounted.current || requestId.current !== currentRequestId) return;
+      setEmployees((rows as EmployeeRow[]).map((row) =>
+        mapEmployee(row, linkedUserIds.get(String(row.employee_id)) ?? null)
+      ));
+      setPendingRegistrationIds(nextPendingRegistrationIds);
+      setError(null);
+    } catch (failure) {
+      if (!isMounted.current || requestId.current !== currentRequestId) return;
+      setError(failure instanceof Error ? failure.message : 'Unable to load employee records from Supabase.');
+      setEmployees([]);
+      setPendingRegistrationIds([]);
+    } finally {
+      if (isMounted.current && requestId.current === currentRequestId) setLoading(false);
+    }
+  }, []);
+
+  const refresh = useCallback(async () => {
+    const currentRequestId = ++requestId.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const { data, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      await loadForSession(data.session, currentRequestId);
+    } catch (failure) {
+      if (!isMounted.current || requestId.current !== currentRequestId) return;
+      setError(failure instanceof Error ? failure.message : 'Unable to restore the Supabase session.');
+      setEmployees([]);
+      setPendingRegistrationIds([]);
+      setLoading(false);
+    }
+  }, [loadForSession]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
-    } catch {
-      // Storage may be unavailable in a sandboxed preview.
-    }
-  }, [list]);
+    let active = true;
+    let timer: number | undefined;
+    isMounted.current = true;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      const currentRequestId = ++requestId.current;
+      if (timer !== undefined) window.clearTimeout(timer);
+      setLoading(true);
+      setError(null);
+      timer = window.setTimeout(() => {
+        if (active) void loadForSession(session, currentRequestId);
+      }, 0);
+    });
 
-  const createEmployee = useCallback(
-    (values: EmployeeFormValues) => {
-      const fields = toRecordFields(values);
-      const account = createUserAccount({
-        firstName: fields.firstName,
-        lastName: fields.lastName,
-        email: values.email,
-        status: fields.employmentStatus === 'inactive' ? 'inactive' : 'active',
-        avatarUrl: fields.avatar ?? undefined,
-        mockPassword: values.password
-      });
-      const record: Employee = { id: nextEmployeeId(list), userId: account.id, ...fields };
-      setList((current) => [...current, record]);
-      return record;
-    },
-    [list, createUserAccount]
-  );
+    void refresh();
+    return () => {
+      active = false;
+      isMounted.current = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+      subscription.unsubscribe();
+    };
+  }, [loadForSession, refresh]);
 
-  const updateEmployee = useCallback(
-    (employeeId: string, values: EmployeeFormValues) => {
-      const existing = list.find((e) => e.id === employeeId);
-      if (!existing) return;
-      const fields = toRecordFields(values);
-      setList((current) => current.map((e) => e.id === employeeId ? { ...e, ...fields, userId: e.userId } : e));
+  const updateEmployee = useCallback(async (employeeId: string, values: EmployeeUpdate) => {
+    const { data, error: updateError } = await supabase
+      .from('employees')
+      .update({
+        full_name: values.fullName.trim(),
+        job_title: values.jobTitle?.trim() || null,
+        team: values.team?.trim() || null
+      })
+      .eq('employee_id', employeeId)
+      .select('employee_id, full_name, job_title, team')
+      .single();
+    if (updateError) throw updateError;
+    setEmployees((current) => current.map((employee) =>
+      employee.id === employeeId ? mapEmployee(data as EmployeeRow, employee.userId) : employee
+    ));
+  }, []);
 
-      const account = users.find((u) => u.id === existing.userId);
-      if (account) {
-        updateUserAccount(account.id, {
-          firstName: fields.firstName,
-          lastName: fields.lastName,
-          email: values.email,
-          status: account.status,
-          avatarUrl: fields.avatar ?? undefined
-        });
-      }
-    },
-    [list, users, updateUserAccount]
-  );
+  const createEmployee = useCallback(async (values: EmployeeCreateInput) => {
+    const { data, error: createError } = await supabase.rpc('admin_create_employee', {
+      p_employee_id: values.employeeId.trim(),
+      p_full_name: values.fullName.trim(),
+      p_email: values.email?.trim() || null,
+      p_job_title: values.jobTitle?.trim() || null,
+      p_team: values.team?.trim() || null
+    });
+    if (createError) throw createError;
+    const row = Array.isArray(data) ? data[0] as EmployeeRow | undefined : undefined;
+    if (!row) throw new Error('Supabase did not return the created employee record.');
+    const created = mapEmployee(row);
+    setEmployees((current) => [...current, created].sort((a, b) => a.fullName.localeCompare(b.fullName)));
+    return created;
+  }, []);
 
-  const setEmploymentStatus = useCallback(
-    (employeeId: string, status: EmploymentStatus) => {
-      const existing = list.find((e) => e.id === employeeId);
-      if (!existing) return;
-      setList((current) => current.map((e) => e.id === employeeId ? { ...e, employmentStatus: status } : e));
-      // Leaving the organization disables access; returning restores it. Leave keeps the account active.
-      if (status === 'inactive') setEmployeeStatus(existing.userId, 'inactive');
-      if (existing.employmentStatus === 'inactive' && status === 'active') setEmployeeStatus(existing.userId, 'active');
-    },
-    [list, setEmployeeStatus]
-  );
+  const issueInvitation = useCallback(async (employeeId: string) => {
+    const { data, error: invokeError } = await supabase.functions.invoke<{ invitationCode: string }>('issue-employee-invitation', {
+      body: { employeeId }
+    });
+    if (invokeError) throw invokeError;
+    if (!data?.invitationCode) throw new Error('The invitation code was not returned by the server.');
+    return data.invitationCode;
+  }, []);
 
-  const value = useMemo(
-    () => ({ employees: list, createEmployee, updateEmployee, setEmploymentStatus }),
-    [list, createEmployee, updateEmployee, setEmploymentStatus]
-  );
+  const recoverRegistration = useCallback(async (employeeId: string) => {
+    const { error: invokeError } = await supabase.functions.invoke('recover-employee-registration', {
+      body: { employeeId }
+    });
+    if (invokeError) throw invokeError;
+    await refresh();
+  }, [refresh]);
 
+  const value = useMemo(() => ({
+    employees,
+    pendingRegistrationIds,
+    loading,
+    error,
+    refresh,
+    createEmployee,
+    updateEmployee,
+    issueInvitation,
+    recoverRegistration
+  }), [employees, pendingRegistrationIds, error, issueInvitation, loading, recoverRegistration, refresh, createEmployee, updateEmployee]);
   return <EmployeesContext.Provider value={value}>{children}</EmployeesContext.Provider>;
 }
 

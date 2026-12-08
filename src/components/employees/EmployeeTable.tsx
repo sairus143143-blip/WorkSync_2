@@ -62,7 +62,7 @@ export function EmployeeTable({ rows, sort, onSort, onView, onEdit, onChangeStat
     key: 'status',
     header: 'Employment Status',
     sortKey: 'status',
-    render: (v) => <EmploymentStatusBadge status={v.employee.employmentStatus} />
+    render: (v) => v.employee.employmentStatus ? <EmploymentStatusBadge status={v.employee.employmentStatus} /> : <span className="text-muted">Not provided</span>
   },
   {
     key: 'hired',

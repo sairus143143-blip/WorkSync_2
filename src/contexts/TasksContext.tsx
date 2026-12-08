@@ -1,222 +1,239 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { currentUser } from '../data/currentUser';
-import { taskActivities as seedActivities } from '../data/taskActivity';
-import { tasks as seedTasks } from '../data/tasks';
 import type { ProjectMember } from '../types/projects';
 import type { Task, TaskActivity, TaskActivityType, TaskFormValues, TaskPriority, TaskStatus } from '../types/tasks';
 import { employeeFullName } from '../utils/employees';
-import { normalizeTaskProgress, nextTaskId, taskNowIso, taskPriorityLabels, taskStatusLabels } from '../utils/tasks';
+import { normalizeTaskProgress, nextTaskId, taskPriorityLabels, taskStatusLabels } from '../utils/tasks';
 import { useEmployees } from './EmployeesContext';
 import { useProjects } from './ProjectsContext';
 import { useActivity } from './ActivityContext';
 import { useNotifications } from './NotificationContext';
 import { useAuth } from './AuthContext';
+import { supabase } from '../lib/supabase';
 
 interface TasksContextValue {
   tasks: Task[];
   activities: TaskActivity[];
-  createTask: (values: TaskFormValues) => Task;
-  updateTask: (id: string, values: TaskFormValues) => void;
-  setTaskStatus: (id: string, status: TaskStatus) => void;
-  setTaskProgress: (id: string, progress: number) => void;
-  updateAssignedTask: (id: string, status: TaskStatus, progress: number) => boolean;
-  reassignTask: (id: string, employeeId: string) => void;
+  loading: boolean;
+  error: string | null;
+  refresh: () => Promise<void>;
+  createTask: (values: TaskFormValues) => Promise<Task>;
+  updateTask: (id: string, values: TaskFormValues) => Promise<void>;
+  setTaskStatus: (id: string, status: TaskStatus) => Promise<void>;
+  setTaskProgress: (id: string, progress: number) => Promise<void>;
+  updateAssignedTask: (id: string, status: TaskStatus, progress: number) => Promise<boolean>;
+  reassignTask: (id: string, employeeId: string) => Promise<void>;
+}
+
+interface TaskRow {
+  id: string; task_code: string; project_id: string; title: string; description: string;
+  assigned_employee_id: string; created_by_user_id: string; start_date: string; due_date: string;
+  priority: TaskPriority; status: TaskStatus; progress: number; created_at: string; completed_at: string | null;
+}
+interface TaskActivityRow {
+  id: string; task_id: string; type: TaskActivityType; description: string; created_by_user_id: string; created_at: string;
 }
 
 const TasksContext = createContext<TasksContextValue | null>(null);
-const TASKS_STORAGE_KEY = 'worksync.tasks.v1';
-const ACTIVITIES_STORAGE_KEY = 'worksync.taskActivities.v1';
 
-function readStored<T>(key: string, fallback: T): T {
-  try {
-    const stored = localStorage.getItem(key);
-    if (!stored) return fallback;
-    const parsed: unknown = JSON.parse(stored);
-    return Array.isArray(parsed) ? parsed as T : fallback;
-  } catch {
-    return fallback;
-  }
+function mapTask(row: TaskRow): Task {
+  return {
+    id: row.id, taskCode: row.task_code, projectId: row.project_id, title: row.title, description: row.description,
+    assignedEmployeeId: row.assigned_employee_id, createdByUserId: row.created_by_user_id,
+    startDate: row.start_date, dueDate: row.due_date, priority: row.priority, status: row.status,
+    progress: row.progress, createdAt: row.created_at, completedAt: row.completed_at
+  };
 }
-
+function mapActivity(row: TaskActivityRow): TaskActivity {
+  return { id: row.id, taskId: row.task_id, type: row.type, description: row.description, createdByUserId: row.created_by_user_id, createdAt: row.created_at };
+}
 function toFields(values: TaskFormValues) {
   const normalized = normalizeTaskProgress(values.status as TaskStatus, Number(values.progress) || 0);
   return {
-    taskCode: values.taskCode.trim().toUpperCase(),
-    projectId: values.projectId,
-    title: values.title.trim(),
-    description: values.description.trim(),
-    assignedEmployeeId: values.assignedEmployeeId,
-    priority: values.priority as TaskPriority,
-    status: normalized.status,
-    startDate: values.startDate,
-    dueDate: values.dueDate,
-    progress: normalized.progress
+    task_code: values.taskCode.trim().toUpperCase(), project_id: values.projectId, title: values.title.trim(),
+    description: values.description.trim(), assigned_employee_id: values.assignedEmployeeId,
+    priority: values.priority as TaskPriority, status: normalized.status,
+    start_date: values.startDate, due_date: values.dueDate, progress: normalized.progress
   };
 }
 
-/** Mock task store — replace with API later. */
 export function TasksProvider({ children }: { children: React.ReactNode }) {
   const { employees } = useEmployees();
   const { record } = useActivity();
   const { addNotification } = useNotifications();
   const { user } = useAuth();
-  const [tasks, setTasks] = useState<Task[]>(() => readStored(TASKS_STORAGE_KEY, seedTasks));
-  const [activities, setActivities] = useState<TaskActivity[]>(() => readStored(ACTIVITIES_STORAGE_KEY, seedActivities));
-  const counter = useRef({ activity: seedActivities.length + 1 });
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [activities, setActivities] = useState<TaskActivity[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const requestId = useRef(0);
 
-  useEffect(() => {
+  const refresh = useCallback(async () => {
+    const request = ++requestId.current;
+    setLoading(true);
+    setError(null);
     try {
-      localStorage.setItem(TASKS_STORAGE_KEY, JSON.stringify(tasks));
-      localStorage.setItem(ACTIVITIES_STORAGE_KEY, JSON.stringify(activities));
-    } catch {
-      // Storage may be unavailable in a sandboxed preview.
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!sessionData.session) {
+        setTasks([]); setActivities([]);
+        return;
+      }
+      const [taskResult, activityResult] = await Promise.all([
+        supabase.from('tasks').select('*').order('created_at', { ascending: false }),
+        supabase.from('task_activities').select('*').order('created_at', { ascending: false })
+      ]);
+      if (taskResult.error) throw taskResult.error;
+      if (activityResult.error) throw activityResult.error;
+      if (request === requestId.current) {
+        setTasks(((taskResult.data ?? []) as TaskRow[]).map(mapTask));
+        setActivities(((activityResult.data ?? []) as TaskActivityRow[]).map(mapActivity));
+      }
+    } catch (failure) {
+      if (request === requestId.current) {
+        setError(failure instanceof Error ? failure.message : 'Unable to load tasks from Supabase.');
+        setTasks([]); setActivities([]);
+      }
+    } finally {
+      if (request === requestId.current) setLoading(false);
     }
-  }, [tasks, activities]);
-
-  const nameOf = useCallback(
-    (employeeId: string) => {
-      const e = employees.find((x) => x.id === employeeId);
-      return e ? employeeFullName(e) : 'an employee';
-    },
-    [employees]
-  );
-
-  const log = useCallback((taskId: string, type: TaskActivityType, description: string) => {
-    const record: TaskActivity = {
-      id: `TA-${String(counter.current.activity++).padStart(3, '0')}`,
-      taskId,
-      type,
-      description,
-      createdByUserId: currentUser.id,
-      createdAt: taskNowIso()
-    };
-    setActivities((current) => [...current, record]);
   }, []);
 
-  const createTask = useCallback(
-    (values: TaskFormValues) => {
-      if (user?.role !== 'admin') throw new Error('Only the system administrator can create tasks.');
-      const now = taskNowIso();
-      const taskRecord: Task = {
-        id: nextTaskId(tasks),
-        ...toFields(values),
-        createdByUserId: currentUser.id,
-        createdAt: now,
-        completedAt: values.status === 'completed' ? now : null
-      };
-      setTasks((current) => [...current, taskRecord]);
-      log(taskRecord.id, 'created', 'Task created.');
-      log(taskRecord.id, 'assigned', `Task assigned to ${nameOf(taskRecord.assignedEmployeeId)}.`);
-      const employee = employees.find((item) => item.id === taskRecord.assignedEmployeeId);
-      const recipient = employee?.userId;
-      if (recipient) addNotification({ title: 'Task assigned', message: `${taskRecord.title} (${taskRecord.taskCode}) was assigned to you.`, type: 'task', recipientId: recipient, relatedEntityId: taskRecord.id, destination: '/my-tasks' });
-      record({ actorId: user.id, actorName: user.name, actorRole: user.role, action: 'task created and assigned', module: 'Tasks', description: `Admin created and assigned “${taskRecord.title}”.`, relatedRecord: `${taskRecord.taskCode} · ${taskRecord.title}` });
-      return taskRecord;
-    },
-    [tasks, log, nameOf, employees, addNotification, record, user]
-  );
+  useEffect(() => {
+    let active = true;
+    let timer: number | undefined;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(() => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => { if (active) void refresh(); }, 0);
+    });
+    void refresh();
+    return () => {
+      active = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+      subscription.unsubscribe();
+    };
+  }, [refresh]);
 
-  const updateTask = useCallback(
-    (id: string, values: TaskFormValues) => {
-      if (user?.role !== 'admin') return;
-      const existing = tasks.find((t) => t.id === id);
-      if (!existing) return;
-      const fields = toFields(values);
-      setTasks((current) => current.map((t) => (t.id === id ? { ...t, ...fields, completedAt: fields.status === 'completed' ? t.completedAt ?? taskNowIso() : null } : t)));
+  const nameOf = useCallback((employeeId: string) => {
+    const employee = employees.find((item) => item.id === employeeId);
+    return employee ? employeeFullName(employee) : 'an employee';
+  }, [employees]);
 
-      if (existing.assignedEmployeeId !== fields.assignedEmployeeId) {
-        log(id, 'reassigned', `Task reassigned to ${nameOf(fields.assignedEmployeeId)}.`);
-        const employee = employees.find((item) => item.id === fields.assignedEmployeeId);
-        if (employee?.userId) addNotification({ title: 'Task assigned', message: `${existing.title} (${existing.taskCode}) was assigned to you.`, type: 'task', recipientId: employee.userId, relatedEntityId: id, destination: '/my-tasks' });
-      }
-      if (existing.status !== fields.status) {
-        log(id, 'status_changed', `Status changed to ${taskStatusLabels[fields.status]}.`);
-        const employee = employees.find((item) => item.id === existing.assignedEmployeeId);
-        if (employee?.userId) addNotification({ title: fields.status === 'completed' ? 'Task completed' : 'Task updated', message: `${existing.title} (${existing.taskCode}) status changed to ${taskStatusLabels[fields.status]}.`, type: 'task', recipientId: employee.userId, relatedEntityId: id, destination: '/my-tasks' });
-      }
-      if (existing.priority !== fields.priority) {
-        log(id, 'priority_changed', `Priority changed to ${taskPriorityLabels[fields.priority]}.`);
-      }
-      if (existing.progress !== fields.progress) {
-        log(id, 'progress_updated', `Progress updated to ${fields.progress}%.`);
-      }
-      if (existing.startDate !== fields.startDate || existing.dueDate !== fields.dueDate) {
-        log(id, 'deadline_updated', 'Task dates updated.');
-      }
-      record({ actorId: currentUser.id, actorName: currentUser.name, actorRole: currentUser.role, action: 'task updated', module: 'Tasks', description: `Admin updated “${existing.title}”.`, relatedRecord: `${existing.taskCode} · ${existing.title}` });
-    },
-    [tasks, log, nameOf, employees, addNotification, record, user]
-  );
+  const log = useCallback(async (taskId: string, type: TaskActivityType, description: string) => {
+    if (!user) throw new Error('You must be signed in to record task activity.');
+    const row = {
+      id: `TA-${crypto.randomUUID()}`, task_id: taskId, type, description,
+      created_by_user_id: user.id, created_at: new Date().toISOString()
+    };
+    const { data, error: insertError } = await supabase.from('task_activities').insert(row).select('*').single();
+    if (insertError) throw insertError;
+    setActivities((current) => [mapActivity(data as TaskActivityRow), ...current]);
+    await record({
+      action: type.replace(/_/g, ' '),
+      module: 'Tasks',
+      description,
+      relatedRecord: taskId
+    });
+  }, [record, user]);
 
-  const setTaskStatus = useCallback(
-    (id: string, status: TaskStatus) => {
-      if (user?.role !== 'admin') return;
-      const existing = tasks.find((t) => t.id === id);
-      if (!existing || existing.status === status) return;
-      const { status: nextStatus, progress } = normalizeTaskProgress(status, existing.progress);
-      setTasks((current) => current.map((t) => (t.id === id ? { ...t, status: nextStatus, progress, completedAt: nextStatus === 'completed' ? t.completedAt ?? taskNowIso() : null } : t)));
-      log(id, 'status_changed', `Status changed to ${taskStatusLabels[nextStatus]}.`);
-      if (progress !== existing.progress) log(id, 'progress_updated', `Progress updated to ${progress}%.`);
-      const employee = employees.find((item) => item.id === existing.assignedEmployeeId);
-      if (employee?.userId) addNotification({ title: nextStatus === 'completed' ? 'Task completed' : 'Task updated', message: `${existing.title} (${existing.taskCode}) status changed to ${taskStatusLabels[nextStatus]}.`, type: 'task', recipientId: employee.userId, relatedEntityId: id, destination: '/my-tasks' });
-      record({ actorId: user?.id ?? currentUser.id, actorName: user?.name ?? currentUser.name, actorRole: user?.role ?? currentUser.role, action: 'task status changed', module: 'Tasks', description: `Task status changed to ${taskStatusLabels[nextStatus]}.`, relatedRecord: `${existing.taskCode} · ${existing.title}` });
-    },
-    [tasks, log, employees, addNotification, record, user]
-  );
+  const createTask = useCallback(async (values: TaskFormValues) => {
+    if (user?.role !== 'admin') throw new Error('Only the system administrator can create tasks.');
+    const now = new Date().toISOString();
+    const row = {
+      id: nextTaskId(tasks), ...toFields(values), created_by_user_id: user.id, created_at: now,
+      completed_at: values.status === 'completed' ? now : null
+    };
+    const { data, error: insertError } = await supabase.from('tasks').insert(row).select('*').single();
+    if (insertError) { setError(insertError.message); throw insertError; }
+    const created = mapTask(data as TaskRow);
+    await log(created.id, 'created', 'Task created.');
+    await log(created.id, 'assigned', `Task assigned to ${nameOf(created.assignedEmployeeId)}.`);
+    setTasks((current) => [created, ...current]);
+    const recipient = employees.find((employee) => employee.id === created.assignedEmployeeId)?.userId;
+    if (recipient) addNotification({ title: 'Task assigned', message: `${created.title} (${created.taskCode}) was assigned to you.`, type: 'task', recipientId: recipient, relatedEntityId: created.id, destination: '/my-tasks' });
+    setError(null);
+    return created;
+  }, [tasks, employees, addNotification, log, nameOf, user]);
 
-  const setTaskProgress = useCallback(
-    (id: string, progress: number) => {
-      if (user?.role !== 'admin') return;
-      const existing = tasks.find((t) => t.id === id);
-      if (!existing) return;
-      const normalized = normalizeTaskProgress(existing.status, progress);
-      setTasks((current) => current.map((t) => (t.id === id ? { ...t, ...normalized } : t)));
-      log(id, 'progress_updated', `Progress updated to ${normalized.progress}%.`);
-      if (normalized.status !== existing.status) {
-        log(id, 'status_changed', `Status changed to ${taskStatusLabels[normalized.status]}.`);
-      }
-      if (normalized.progress !== existing.progress || normalized.status !== existing.status) record({ actorId: user?.id ?? currentUser.id, actorName: user?.name ?? currentUser.name, actorRole: user?.role ?? currentUser.role, action: 'task progress updated', module: 'Tasks', description: `Progress updated to ${normalized.progress}%.`, relatedRecord: `${existing.taskCode} · ${existing.title}` });
-    },
-    [tasks, log, record, user]
-  );
+  const updateTask = useCallback(async (id: string, values: TaskFormValues) => {
+    if (user?.role !== 'admin') throw new Error('Only the system administrator can update tasks.');
+    const existing = tasks.find((task) => task.id === id);
+    if (!existing) throw new Error('Task not found.');
+    const fields = toFields(values);
+    const completedAt = fields.status === 'completed' ? existing.completedAt ?? new Date().toISOString() : null;
+    const { data, error: updateError } = await supabase.from('tasks')
+      .update({ ...fields, completed_at: completedAt }).eq('id', id).select('*').single();
+    if (updateError) { setError(updateError.message); throw updateError; }
+    const updated = mapTask(data as TaskRow);
+    const entries: Array<[TaskActivityType, string]> = [];
+    if (existing.assignedEmployeeId !== fields.assigned_employee_id) entries.push(['reassigned', `Task reassigned to ${nameOf(fields.assigned_employee_id)}.`]);
+    if (existing.status !== fields.status) entries.push(['status_changed', `Status changed to ${taskStatusLabels[fields.status]}.`]);
+    if (existing.priority !== fields.priority) entries.push(['priority_changed', `Priority changed to ${taskPriorityLabels[fields.priority]}.`]);
+    if (existing.progress !== fields.progress) entries.push(['progress_updated', `Progress updated to ${fields.progress}%.`]);
+    if (existing.startDate !== fields.start_date || existing.dueDate !== fields.due_date) entries.push(['deadline_updated', 'Task dates updated.']);
+    for (const [type, description] of entries) await log(id, type, description);
+    setTasks((current) => current.map((task) => task.id === id ? updated : task));
+    setError(null);
+  }, [tasks, nameOf, log, user]);
 
-  const updateAssignedTask = useCallback((id: string, status: TaskStatus, progress: number) => {
+  const setTaskStatus = useCallback(async (id: string, status: TaskStatus) => {
+    if (user?.role !== 'admin') throw new Error('Only the system administrator can change task status.');
+    const task = tasks.find((item) => item.id === id);
+    if (!task || task.status === status) return;
+    const normalized = normalizeTaskProgress(status, task.progress);
+    const completedAt = status === 'completed' ? task.completedAt ?? new Date().toISOString() : null;
+    const { data, error: updateError } = await supabase.from('tasks')
+      .update({ ...normalized, completed_at: completedAt }).eq('id', id).select('*').single();
+    if (updateError) { setError(updateError.message); throw updateError; }
+    await log(id, 'status_changed', `Status changed to ${taskStatusLabels[normalized.status]}.`);
+    if (task.progress !== normalized.progress) await log(id, 'progress_updated', `Progress updated to ${normalized.progress}%.`);
+    setTasks((current) => current.map((item) => item.id === id ? mapTask(data as TaskRow) : item));
+  }, [tasks, log, user]);
+
+  const setTaskProgress = useCallback(async (id: string, progress: number) => {
+    if (user?.role !== 'admin') throw new Error('Only the system administrator can update task progress.');
+    const task = tasks.find((item) => item.id === id);
+    if (!task) throw new Error('Task not found.');
+    const normalized = normalizeTaskProgress(task.status, progress);
+    const { data, error: updateError } = await supabase.from('tasks')
+      .update({ ...normalized }).eq('id', id).select('*').single();
+    if (updateError) { setError(updateError.message); throw updateError; }
+    await log(id, 'progress_updated', `Progress updated to ${normalized.progress}%.`);
+    setTasks((current) => current.map((item) => item.id === id ? mapTask(data as TaskRow) : item));
+  }, [tasks, log, user]);
+
+  const updateAssignedTask = useCallback(async (id: string, status: TaskStatus, progress: number) => {
     if (user?.role !== 'employee') return false;
     const employee = employees.find((item) => item.userId === user.id);
-    const existing = tasks.find((task) => task.id === id);
-    if (!employee || !existing || existing.assignedEmployeeId !== employee.id) return false;
-    if (!Number.isFinite(progress) || progress < 0 || progress > 100) return false;
+    const task = tasks.find((item) => item.id === id);
+    if (!employee || !task || task.assignedEmployeeId !== employee.id || !Number.isFinite(progress) || progress < 0 || progress > 100) return false;
     const normalized = normalizeTaskProgress(status, progress);
-    setTasks((current) => current.map((task) => task.id === id ? {
-      ...task,
-      ...normalized,
-      completedAt: normalized.status === 'completed' ? task.completedAt ?? taskNowIso() : null
-    } : task));
-    if (existing.status !== normalized.status) log(id, 'status_changed', `Status changed to ${taskStatusLabels[normalized.status]}.`);
-    if (existing.progress !== normalized.progress) log(id, 'progress_updated', `Progress updated to ${normalized.progress}%.`);
-    record({ actorId: user.id, actorName: user.name, actorRole: user.role, action: 'assigned task updated', module: 'Tasks', description: `Updated “${existing.title}” to ${taskStatusLabels[normalized.status]} at ${normalized.progress}%.`, relatedRecord: `${existing.taskCode} · ${existing.title}` });
+    const completedAt = status === 'completed' ? task.completedAt ?? new Date().toISOString() : null;
+    const { data, error: updateError } = await supabase.from('tasks')
+      .update({ ...normalized, completed_at: completedAt }).eq('id', id).select('*').single();
+    if (updateError) { setError(updateError.message); throw updateError; }
+    if (task.status !== normalized.status) await log(id, 'status_changed', `Status changed to ${taskStatusLabels[normalized.status]}.`);
+    if (task.progress !== normalized.progress) await log(id, 'progress_updated', `Progress updated to ${normalized.progress}%.`);
+    setTasks((current) => current.map((item) => item.id === id ? mapTask(data as TaskRow) : item));
     return true;
-  }, [employees, log, record, tasks, user]);
+  }, [employees, tasks, log, user]);
 
-  const reassignTask = useCallback(
-    (id: string, employeeId: string) => {
-      if (user?.role !== 'admin') return;
-      const existing = tasks.find((t) => t.id === id);
-      if (!existing || existing.assignedEmployeeId === employeeId) return;
-      setTasks((current) => current.map((t) => (t.id === id ? { ...t, assignedEmployeeId: employeeId } : t)));
-      log(id, 'reassigned', `Task reassigned to ${nameOf(employeeId)}.`);
-      const employee = employees.find((item) => item.id === employeeId);
-      if (employee?.userId) addNotification({ title: 'Task assigned', message: `${existing.title} (${existing.taskCode}) was assigned to you.`, type: 'task', recipientId: employee.userId, relatedEntityId: id, destination: '/my-tasks' });
-      record({ actorId: currentUser.id, actorName: currentUser.name, actorRole: currentUser.role, action: 'task reassigned', module: 'Tasks', description: `Task reassigned to ${nameOf(employeeId)}.`, relatedRecord: `${existing.taskCode} · ${existing.title}` });
-    },
-    [tasks, log, nameOf, employees, addNotification, record, user]
-  );
+  const reassignTask = useCallback(async (id: string, employeeId: string) => {
+    if (user?.role !== 'admin') throw new Error('Only the system administrator can reassign tasks.');
+    const task = tasks.find((item) => item.id === id);
+    if (!task || task.assignedEmployeeId === employeeId) return;
+    const { data, error: updateError } = await supabase.from('tasks')
+      .update({ assigned_employee_id: employeeId }).eq('id', id).select('*').single();
+    if (updateError) { setError(updateError.message); throw updateError; }
+    await log(id, 'reassigned', `Task reassigned to ${nameOf(employeeId)}.`);
+    setTasks((current) => current.map((item) => item.id === id ? mapTask(data as TaskRow) : item));
+    const recipient = employees.find((employee) => employee.id === employeeId)?.userId;
+    if (recipient) addNotification({ title: 'Task assigned', message: `${task.title} (${task.taskCode}) was assigned to you.`, type: 'task', recipientId: recipient, relatedEntityId: id, destination: '/my-tasks' });
+  }, [tasks, log, nameOf, employees, addNotification, user]);
 
-  const value = useMemo(
-    () => ({ tasks, activities, createTask, updateTask, setTaskStatus, setTaskProgress, updateAssignedTask, reassignTask }),
-    [tasks, activities, createTask, updateTask, setTaskStatus, setTaskProgress, updateAssignedTask, reassignTask]
-  );
-
+  const value = useMemo(() => ({
+    tasks, activities, loading, error, refresh,
+    createTask, updateTask, setTaskStatus, setTaskProgress, updateAssignedTask, reassignTask
+  }), [tasks, activities, loading, error, refresh, createTask, updateTask, setTaskStatus, setTaskProgress, updateAssignedTask, reassignTask]);
   return <TasksContext.Provider value={value}>{children}</TasksContext.Provider>;
 }
 
@@ -226,7 +243,6 @@ export function useTasks(): TasksContextValue {
   return context;
 }
 
-/** For validation in forms — project membership from live project state. */
 export function useProjectMembers(): ProjectMember[] {
   return useProjects().members;
 }

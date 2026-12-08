@@ -1,23 +1,85 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
-import { defaultSettings, parseSettings, SETTINGS_STORAGE_KEY } from '../data/settings';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { defaultSettings, parseSettings, setActiveSettings } from '../data/settings';
 import type { WorkSyncSettings } from '../types/settings';
+import { supabase } from '../lib/supabase';
 
-interface SettingsContextValue { settings: WorkSyncSettings; saveSettings: (next: WorkSyncSettings) => boolean; resetSettings: () => boolean; }
-const SettingsContext = createContext<SettingsContextValue | null>(null);
-
-function loadSettings(): WorkSyncSettings {
-  try { return parseSettings(localStorage.getItem(SETTINGS_STORAGE_KEY)); } catch { return defaultSettings; }
+interface SettingsContextValue {
+  settings: WorkSyncSettings;
+  loading: boolean;
+  error: string | null;
+  saveSettings: (next: WorkSyncSettings) => Promise<void>;
+  resetSettings: () => Promise<void>;
 }
 
+const SettingsContext = createContext<SettingsContextValue | null>(null);
+
 export function SettingsProvider({ children }: { children: React.ReactNode }) {
-  const [settings, setSettings] = useState<WorkSyncSettings>(loadSettings);
-  const saveSettings = useCallback((next: WorkSyncSettings) => {
-    try { localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next)); setSettings(next); return true; } catch { return false; }
+  const [settings, setSettings] = useState(defaultSettings);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+      if (sessionError) throw sessionError;
+      if (!sessionData.session) {
+        setSettings(defaultSettings);
+        setActiveSettings(defaultSettings);
+        return;
+      }
+      const { data, error: queryError } = await supabase.from('work_sync_settings')
+        .select('settings').eq('id', 'global').maybeSingle();
+      if (queryError) throw queryError;
+      const next = data ? parseSettings(JSON.stringify(data.settings)) : defaultSettings;
+      setSettings(next);
+      setActiveSettings(next);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Unable to load settings from Supabase.');
+    } finally {
+      setLoading(false);
+    }
   }, []);
-  const resetSettings = useCallback(() => {
-    try { localStorage.removeItem(SETTINGS_STORAGE_KEY); setSettings(defaultSettings); return true; } catch { return false; }
+
+  useEffect(() => {
+    let active = true;
+    let timer: number | undefined;
+    const { data: { subscription } } = supabase.auth.onAuthStateChange(() => {
+      if (timer !== undefined) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (active) void refresh();
+      }, 0);
+    });
+    void refresh();
+    return () => {
+      active = false;
+      if (timer !== undefined) window.clearTimeout(timer);
+      subscription.unsubscribe();
+    };
+  }, [refresh]);
+
+  const saveSettings = useCallback(async (next: WorkSyncSettings) => {
+    const { error: saveError } = await supabase.from('work_sync_settings').upsert({
+      id: 'global',
+      settings: next,
+      updated_at: new Date().toISOString()
+    });
+    if (saveError) {
+      setError(saveError.message);
+      throw saveError;
+    }
+    setSettings(next);
+    setActiveSettings(next);
+    setError(null);
   }, []);
-  const value = useMemo(() => ({ settings, saveSettings, resetSettings }), [settings, saveSettings, resetSettings]);
+
+  const resetSettings = useCallback(async () => {
+    await saveSettings(defaultSettings);
+  }, [saveSettings]);
+
+  const value = useMemo(() => ({ settings, loading, error, saveSettings, resetSettings }),
+    [settings, loading, error, saveSettings, resetSettings]);
   return <SettingsContext.Provider value={value}>{children}</SettingsContext.Provider>;
 }
 
