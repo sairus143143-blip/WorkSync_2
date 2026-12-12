@@ -30,7 +30,7 @@ export function ProfileMenu({ onLogout }: ProfileMenuProps) {
       triggerClassName="flex items-center gap-2.5 rounded-lg p-1 hover:bg-ink/5 md:pr-2"
       trigger={
       <>
-          <Avatar name={displayName} size="sm" />
+          <Avatar name={displayName} src={user?.avatarUrl} size="sm" />
           <span className="hidden text-left leading-tight md:block">
             <span className="block text-[13px] font-medium text-ink">{displayName}</span>
             <span className="block text-xs text-muted">{roleLabel}</span>
@@ -40,7 +40,7 @@ export function ProfileMenu({ onLogout }: ProfileMenuProps) {
       }
       header={
       <div className="flex items-center gap-3 border-b border-line px-4 py-3.5">
-          <Avatar name={displayName} />
+          <Avatar name={displayName} src={user?.avatarUrl} />
           <div className="min-w-0">
             <p className="truncate text-sm font-medium text-ink">{displayName}</p>
             <p className="truncate text-xs text-muted">{displayEmail}</p>

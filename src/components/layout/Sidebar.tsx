@@ -135,7 +135,7 @@ export function Sidebar({ onClose, onLogout }: SidebarProps) {
           )
           }>
           
-          <Avatar name={user?.name ?? 'WorkSync user'} />
+          <Avatar name={user?.name ?? 'WorkSync user'} src={user?.avatarUrl} />
           <span className="min-w-0 leading-tight">
             <span className="block truncate text-sm font-medium text-ink">{user?.name ?? 'WorkSync user'}</span>
             <span className="block truncate text-xs text-muted">{account ? roleLabels[account.role] : 'User'}</span>
