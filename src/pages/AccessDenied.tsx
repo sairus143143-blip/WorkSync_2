@@ -14,7 +14,7 @@ export interface AccessDeniedProps {
 
 export function AccessDenied({
   title = "You don't have access to this page",
-  description = 'This area is available to the WorkSync system administrator only.',
+  description = 'This area is restricted to users with the required role.',
   actionLabel = 'Back to dashboard',
   actionTo = '/dashboard'
 }: AccessDeniedProps) {

@@ -31,7 +31,7 @@ export function LogoutDialog({ open, onClose }: LogoutDialogProps) {
       open={open}
       onClose={onClose}
       title="Log out of WorkSync?"
-      description="You'll need to sign in again to access the admin console."
+      description="You'll need to sign in again to access WorkSync."
       footer={
       <>
           <Button variant="secondary" onClick={onClose}>

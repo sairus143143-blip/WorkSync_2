@@ -18,6 +18,8 @@ interface AuthContextValue {
   resendSignupConfirmation: (email: string) => Promise<void>;
   sendPasswordReset: (email: string) => Promise<void>;
   updatePassword: (password: string) => Promise<void>;
+  updateAvatar: (file: File) => Promise<string>;
+  removeAvatar: () => Promise<void>;
   logout: () => Promise<void>;
 }
 
@@ -160,6 +162,65 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const updateAvatar = useCallback(async (file: File) => {
+    if (!authUser) throw new Error('You must be signed in to update your profile photo.');
+    if (!file.type.startsWith('image/')) throw new Error('Choose a valid image file.');
+    if (file.size > 5 * 1024 * 1024) throw new Error('Profile photos must be 5 MB or smaller.');
+
+    const extensionByType: Record<string, string> = {
+      'image/jpeg': 'jpg',
+      'image/png': 'png',
+      'image/webp': 'webp',
+      'image/gif': 'gif'
+    };
+    const extension = extensionByType[file.type];
+    if (!extension) throw new Error('Use a JPG, PNG, WebP, or GIF image.');
+
+    const path = `${authUser.id}/profile.${extension}`;
+    const { error: uploadError } = await supabase.storage
+      .from('profile-avatars')
+      .upload(path, file, { upsert: true, contentType: file.type, cacheControl: '3600' });
+    if (uploadError) throw uploadError;
+
+    const { data } = supabase.storage.from('profile-avatars').getPublicUrl(path);
+    const avatarUrl = `${data.publicUrl}?t=${Date.now()}`;
+    const { error: updateError } = await supabase.auth.updateUser({
+      data: { avatar_url: avatarUrl }
+    });
+    if (updateError) throw updateError;
+
+    setAuthUser((current) => current ? {
+      ...current,
+      user_metadata: { ...current.user_metadata, avatar_url: avatarUrl }
+    } : current);
+    setError(null);
+    return avatarUrl;
+  }, [authUser]);
+
+  const removeAvatar = useCallback(async () => {
+    if (!authUser) throw new Error('You must be signed in to update your profile photo.');
+    const { error: removeError } = await supabase.storage
+      .from('profile-avatars')
+      .remove([
+        `${authUser.id}/profile.jpg`,
+        `${authUser.id}/profile.png`,
+        `${authUser.id}/profile.webp`,
+        `${authUser.id}/profile.gif`
+      ]);
+    if (removeError) throw removeError;
+
+    const { error: updateError } = await supabase.auth.updateUser({
+      data: { avatar_url: null }
+    });
+    if (updateError) throw updateError;
+
+    setAuthUser((current) => current ? {
+      ...current,
+      user_metadata: { ...current.user_metadata, avatar_url: null }
+    } : current);
+    setError(null);
+  }, [authUser]);
+
   const logout = useCallback(async () => {
     const { error: signOutError } = await supabase.auth.signOut();
     if (signOutError) {
@@ -182,7 +243,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       role,
       status: 'active',
       createdAt: authUser.created_at.slice(0, 10),
-      lastActivity: authUser.last_sign_in_at ?? null
+      lastActivity: authUser.last_sign_in_at ?? null,
+      avatarUrl: typeof authUser.user_metadata.avatar_url === 'string' ? authUser.user_metadata.avatar_url : undefined
     };
   }, [authUser, employees]);
 
@@ -194,7 +256,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       name: employee?.fullName ?? `${account.firstName} ${account.lastName}`.trim(),
       email: account.email,
       role: account.role,
-      title: employee?.jobTitle ?? (account.role === 'admin' ? 'Administrator' : 'Employee')
+      title: employee?.jobTitle ?? (account.role === 'admin' ? 'Administrator' : 'Employee'),
+      avatarUrl: account.avatarUrl
     };
   }, [account, authUser, employees]);
 
@@ -210,8 +273,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     resendSignupConfirmation,
     sendPasswordReset,
     updatePassword,
+    updateAvatar,
+    removeAvatar,
     logout
-  }), [account, authUser, error, loading, login, logout, registerEmployee, resendSignupConfirmation, sendPasswordReset, updatePassword, user, verifyEmployeeInvitation]);
+  }), [account, authUser, error, loading, login, logout, registerEmployee, removeAvatar, resendSignupConfirmation, sendPasswordReset, updateAvatar, updatePassword, user, verifyEmployeeInvitation]);
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
