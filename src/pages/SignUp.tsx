@@ -117,7 +117,7 @@ export function SignUp() {
   };
 
   return (
-    <AuthLayout title="Create your employee account" description={`Join ${settings.systemName} to access your work and updates.`}>
+    <AuthLayout title="Create your employee account" description={`Join ${settings.systemName} to access your work and updates.`} bordered>
       {accountCreated ? (
         <div className="space-y-4">
           <Alert tone={sent ? 'success' : 'warning'} title={sent ? 'Verify your email to finish signing up.' : 'Registration is pending email confirmation.'}>

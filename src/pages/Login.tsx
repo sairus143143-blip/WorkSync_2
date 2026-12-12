@@ -71,7 +71,7 @@ export function Login() {
   };
 
   return (
-    <AuthLayout title={`Sign in to ${settings.systemName}`} description={settings.tagline}>
+    <AuthLayout title={`Sign in to ${settings.systemName}`} description={settings.tagline} bordered>
       <Link
         to="/"
         className="mb-5 inline-flex items-center gap-1.5 rounded text-[13px] font-medium text-primary transition-colors duration-150 hover:text-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
