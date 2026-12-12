@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { EyeIcon, EyeOffIcon } from 'lucide-react';
+import { ArrowLeftIcon, EyeIcon, EyeOffIcon } from 'lucide-react';
 import { AuthLayout } from '../components/auth/AuthLayout';
 import { Alert } from '../components/ui/Alert';
 import { Button } from '../components/ui/Button';
@@ -72,6 +72,12 @@ export function Login() {
 
   return (
     <AuthLayout title={`Sign in to ${settings.systemName}`} description={settings.tagline}>
+      <Link
+        to="/"
+        className="mb-5 inline-flex items-center gap-1.5 rounded text-[13px] font-medium text-primary transition-colors duration-150 hover:text-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40">
+        <ArrowLeftIcon className="h-4 w-4" aria-hidden />
+        Back to landing page
+      </Link>
       <form onSubmit={onSubmit} noValidate className="space-y-5">
         {authError &&
         <Alert tone="danger" title={authError}>
