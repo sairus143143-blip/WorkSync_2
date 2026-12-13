@@ -1,4 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import { FunctionsHttpError } from '@supabase/supabase-js';
 import type { User as SupabaseUser } from '@supabase/supabase-js';
 import type { EmployeePreview } from '../types/employees';
 import type { User } from '../types/user';
@@ -27,6 +28,21 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 function authErrorMessage(error: { message: string }) {
   return error.message || 'The authentication request could not be completed.';
+}
+
+async function edgeFunctionErrorMessage(error: Error) {
+  if (error instanceof FunctionsHttpError && error.context instanceof Response) {
+    const responseBody: unknown = await error.context.clone().json().catch(() => null);
+    if (
+      responseBody &&
+      typeof responseBody === 'object' &&
+      'error' in responseBody &&
+      typeof responseBody.error === 'string'
+    ) {
+      return responseBody.error;
+    }
+  }
+  return error.message || 'The Edge Function request could not be completed.';
 }
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -111,8 +127,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       body: { employeeId: employeeId.trim(), invitationCode: invitationCode.trim() }
     });
     if (invokeError) {
-      setError(invokeError.message);
-      throw invokeError;
+      const message = await edgeFunctionErrorMessage(invokeError);
+      setError(message);
+      throw new Error(message);
     }
     if (!data?.employee) throw new Error('Employee ID or invitation code is invalid or expired.');
     return {
@@ -139,8 +156,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       body: { employeeId: employeeId.trim(), invitationCode: invitationCode.trim(), email: normalizedEmail, password }
     });
     if (registerError) {
-      setError(registerError.message);
-      throw registerError;
+      const message = await edgeFunctionErrorMessage(registerError);
+      setError(message);
+      throw new Error(message);
     }
   }, []);
 
