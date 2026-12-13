@@ -48,7 +48,7 @@ export function ResetPassword() {
   };
 
   return (
-    <AuthLayout title="Choose a new password" description="Set a new password for your WorkSync account.">
+    <AuthLayout title="Choose a new password" description="Set a new password for your WorkSync account." bordered>
       {complete ? (
         <Alert tone={error ? 'warning' : 'success'} title="Password updated">
           {error ?? <>You can now <Link to="/login" className="font-medium text-primary hover:text-primary-hover">sign in</Link> with your new password.</>}

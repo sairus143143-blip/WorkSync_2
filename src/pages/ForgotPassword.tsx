@@ -37,7 +37,7 @@ export function ForgotPassword() {
   };
 
   return (
-    <AuthLayout title="Reset your password" description="Enter your account email and we'll send reset instructions.">
+    <AuthLayout title="Reset your password" description="Enter your account email and we'll send reset instructions." bordered>
       {sent ?
       <Alert tone="success" title="Request received">
           If this email exists, password reset instructions have been sent.
