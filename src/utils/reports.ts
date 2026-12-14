@@ -17,7 +17,8 @@ export function isValidReportDate(value: string): boolean {
 }
 
 export function csvCell(value: unknown): string {
-  const text = value == null ? '' : String(value);
+  const rawText = value == null ? '' : String(value);
+  const text = /^[\t\r\n ]*[=+\-@]/.test(rawText) ? `'${rawText}` : rawText;
   return `"${text.replace(/"/g, '""')}"`;
 }
 

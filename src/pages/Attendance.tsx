@@ -18,7 +18,8 @@ import { useOrganization } from '../contexts/OrganizationContext';
 import { useToast } from '../contexts/ToastContext';
 import { useSimulatedLoad } from '../hooks/useSimulatedLoad';
 import type { AttendanceFormValues, AttendanceRow } from '../types/attendance';
-import { buildDailyRows, buildRangeRows, formatAttendanceDate, isWorkingDay } from '../utils/attendance';
+import { ATTENDANCE_STATUS_LABELS, buildDailyRows, buildRangeRows, formatAttendanceDate, formatDuration, formatTime, isWorkingDay } from '../utils/attendance';
+import { downloadCsv } from '../utils/reports';
 
 interface AttendanceProps {
   /** Prototype control: first load fails so the error state can be reviewed. */
@@ -78,8 +79,34 @@ export function Attendance({ simulateLoadError = false }: AttendanceProps) {
     }
   };
 
-  const exportReport = () =>
-  toast({ tone: 'info', title: 'Export isn’t available in this prototype.', description: 'Attendance report exports will be added in a later phase.' });
+  const exportReport = () => {
+    try {
+      const downloaded = downloadCsv(
+        `worksync-attendance-report-${date}.csv`,
+        ['Employee', 'Employee Number', 'Position', 'Date', 'Status', 'Check In', 'Check Out', 'Working Hours', 'Late Minutes', 'Overtime', 'Notes'],
+        dailyRows.map((row) => [
+          row.fullName,
+          row.employee.employeeNumber,
+          row.position?.name ?? '',
+          row.date,
+          ATTENDANCE_STATUS_LABELS[row.status],
+          formatTime(row.checkIn),
+          formatTime(row.checkOut),
+          row.status === 'incomplete' ? '' : formatDuration(row.workedMinutes),
+          row.lateMinutes,
+          formatDuration(row.overtimeMinutes),
+          row.notes
+        ])
+      );
+      if (!downloaded) {
+        toast({ tone: 'error', title: 'Unable to export attendance report.' });
+        return;
+      }
+      toast({ title: 'Attendance report downloaded.' });
+    } catch (failure) {
+      toast({ tone: 'error', title: failure instanceof Error ? failure.message : 'Unable to export attendance report.' });
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -88,7 +115,7 @@ export function Attendance({ simulateLoadError = false }: AttendanceProps) {
         description="Monitor employee attendance, working hours, punctuality, and daily attendance status."
         actions={
         <>
-            <Button variant="secondary" leftIcon={<DownloadIcon className="h-4 w-4" />} onClick={exportReport}>
+            <Button variant="secondary" leftIcon={<DownloadIcon className="h-4 w-4" />} onClick={exportReport} disabled={dataState !== 'ready' || dailyRows.length === 0}>
               Export Report
             </Button>
             <Button leftIcon={<PlusIcon className="h-4 w-4" />} onClick={() => setFormTarget({ date })}>
