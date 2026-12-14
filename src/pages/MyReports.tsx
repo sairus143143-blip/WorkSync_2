@@ -108,9 +108,9 @@ export function MyReports() {
 
       <section className="space-y-3" aria-labelledby="report-history-heading">
         <h2 id="report-history-heading" className="text-base font-semibold text-ink">Submission history</h2>
-        {myReports.length === 0 ? (
+        {myReports.length === 0 ? !loading && !error ? (
           <Card><EmptyState icon={FileTextIcon} title="No reports submitted" description="Your submitted reports and review decisions will be kept here." className="py-12" /></Card>
-        ) : myReports.map((report) => (
+        ) : null : myReports.map((report) => (
           <Card key={report.id} className="p-5">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>

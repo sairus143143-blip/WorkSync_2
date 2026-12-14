@@ -48,7 +48,49 @@ interface ReviewRow {
   created_at: string;
 }
 
+interface ReportFailure {
+  code?: unknown;
+  message?: unknown;
+  status?: unknown;
+}
+
 const ProgressReportsContext = createContext<ProgressReportsContextValue | null>(null);
+
+function reportErrorMessage(failure: unknown, fallback: string): string {
+  const error = failure && typeof failure === 'object' ? failure as ReportFailure : null;
+  const message = typeof error?.message === 'string' ? error.message : failure instanceof Error ? failure.message : '';
+  const code = typeof error?.code === 'string' ? error.code : '';
+  const status = typeof error?.status === 'number' ? error.status : Number(error?.status);
+
+  if (failure instanceof TypeError && /failed to fetch/i.test(message)) {
+    return 'Unable to reach Supabase. Check your connection and try again.';
+  }
+  if (status === 401 || code === 'PGRST301' || code === 'invalid_jwt') {
+    return 'Your Supabase session is no longer valid. Sign in again and retry.';
+  }
+  if (status === 403 || code === '42501') {
+    return 'You do not have permission to access this weekly report.';
+  }
+  if (code === '42P01' || code === 'PGRST205') {
+    return 'The weekly report database table is unavailable. Contact an administrator.';
+  }
+  if (code === '42703' || code === 'PGRST204') {
+    return 'The weekly report database schema is out of date. Contact an administrator.';
+  }
+  if (code === '23505' || /already submitted|duplicate key/i.test(message)) {
+    return 'This reporting period has already been submitted.';
+  }
+  return message || fallback;
+}
+
+function logReportFailure(operation: string, failure: unknown) {
+  const error = failure && typeof failure === 'object' ? failure as ReportFailure : null;
+  console.error(`[Weekly reports] ${operation} failed`, {
+    code: error?.code,
+    status: error?.status,
+    message: error?.message ?? (failure instanceof Error ? failure.message : String(failure))
+  });
+}
 
 function mapReports(reports: ReportRow[], versions: VersionRow[], reviews: ReviewRow[]): ProgressReport[] {
   return reports.map((report) => ({
@@ -89,47 +131,60 @@ export function ProgressReportsProvider({ children }: { children: React.ReactNod
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const requestId = useRef(0);
+  const refreshInFlight = useRef<Promise<void> | null>(null);
 
   const refresh = useCallback(async () => {
+    if (refreshInFlight.current) return refreshInFlight.current;
     const request = ++requestId.current;
     setLoading(true);
     setError(null);
-    try {
-      const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
-      if (sessionError) throw sessionError;
-      if (!sessionData.session) {
-        setReports([]);
-        return;
+    const pending = (async () => {
+      try {
+        const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+        if (sessionError) throw sessionError;
+        if (!sessionData.session) {
+          setReports([]);
+          return;
+        }
+        const [reportResult, versionResult, reviewResult] = await Promise.all([
+          supabase.from('weekly_reports').select('*').order('period_start', { ascending: false }),
+          supabase.from('weekly_report_versions').select('*').order('submitted_at'),
+          supabase.from('weekly_report_reviews').select('*').order('created_at')
+        ]);
+        if (reportResult.error) throw reportResult.error;
+        if (versionResult.error) throw versionResult.error;
+        if (reviewResult.error) throw reviewResult.error;
+        if (request === requestId.current) {
+          setReports(mapReports(
+            (reportResult.data ?? []) as ReportRow[],
+            (versionResult.data ?? []) as VersionRow[],
+            (reviewResult.data ?? []) as ReviewRow[]
+          ));
+        }
+      } catch (failure) {
+        if (request === requestId.current) {
+          logReportFailure('Synchronization', failure);
+          setError(reportErrorMessage(failure, 'Unable to load weekly reports from Supabase.'));
+        }
+      } finally {
+        if (request === requestId.current) setLoading(false);
       }
-      const [reportResult, versionResult, reviewResult] = await Promise.all([
-        supabase.from('weekly_reports').select('*').order('period_start', { ascending: false }),
-        supabase.from('weekly_report_versions').select('*').order('submitted_at'),
-        supabase.from('weekly_report_reviews').select('*').order('created_at')
-      ]);
-      if (reportResult.error) throw reportResult.error;
-      if (versionResult.error) throw versionResult.error;
-      if (reviewResult.error) throw reviewResult.error;
-      if (request === requestId.current) {
-        setReports(mapReports(
-          (reportResult.data ?? []) as ReportRow[],
-          (versionResult.data ?? []) as VersionRow[],
-          (reviewResult.data ?? []) as ReviewRow[]
-        ));
-      }
-    } catch (failure) {
-      if (request === requestId.current) {
-        setError(failure instanceof Error ? failure.message : 'Unable to load weekly reports from Supabase.');
-        setReports([]);
-      }
-    } finally {
-      if (request === requestId.current) setLoading(false);
-    }
+    })();
+    refreshInFlight.current = pending;
+    void pending.then(
+      () => { if (refreshInFlight.current === pending) refreshInFlight.current = null; },
+      () => { if (refreshInFlight.current === pending) refreshInFlight.current = null; }
+    );
+    return pending;
   }, []);
 
   useEffect(() => {
     let active = true;
     let timer: number | undefined;
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(() => {
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'INITIAL_SESSION') return;
+      requestId.current += 1;
+      refreshInFlight.current = null;
       if (timer !== undefined) window.clearTimeout(timer);
       timer = window.setTimeout(() => { if (active) void refresh(); }, 0);
     });
@@ -160,8 +215,10 @@ export function ProgressReportsProvider({ children }: { children: React.ReactNod
       p_summary: summary.trim()
     });
     if (submitError) {
-      setError(submitError.message);
-      throw submitError;
+      logReportFailure('Submission', submitError);
+      const message = reportErrorMessage(submitError, 'Unable to submit the report to Supabase.');
+      setError(message);
+      throw new Error(message);
     }
     await refresh();
     await addNotification({
@@ -187,8 +244,10 @@ export function ProgressReportsProvider({ children }: { children: React.ReactNod
       p_feedback: feedback.trim()
     });
     if (reviewError) {
-      setError(reviewError.message);
-      throw reviewError;
+      logReportFailure('Review', reviewError);
+      const message = reportErrorMessage(reviewError, 'Unable to save the report review to Supabase.');
+      setError(message);
+      throw new Error(message);
     }
     await refresh();
     const employee = employees.find((item) => item.id === report.employeeId);

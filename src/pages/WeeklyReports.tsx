@@ -98,9 +98,9 @@ export function WeeklyReports() {
             </select>
           </div>
         </div>
-        {visibleReports.length === 0 ? (
+        {visibleReports.length === 0 ? !loading && !error ? (
           <Card><EmptyState icon={ClipboardListIcon} title="No reports found" description="Submitted weekly reports matching these filters will appear here." className="py-12" /></Card>
-        ) : visibleReports.map((report) => {
+        ) : null : visibleReports.map((report) => {
           const latest = report.versions[report.versions.length - 1];
           return (
             <Card key={report.id} className="p-5">
